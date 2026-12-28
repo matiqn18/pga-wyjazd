@@ -1,4 +1,5 @@
 'use strict';
+const UserError = require('./UserError');
 
 /** Usuwa znaki sterujące, zbija białe znaki do jednej spacji i przycina do `max` znaków. */
 function clean(value, max) {
@@ -9,9 +10,14 @@ function clean(value, max) {
     .slice(0, max);
 }
 
-/** Klucz osoby: imię małymi literami (tak samo liczony w przeglądarce). */
+/**
+ * Klucz osoby: imię małymi literami (tak samo liczony w przeglądarce).
+ * Osoby leżą w zwykłych obiektach, więc nazwy wbudowane („__proto__”, „constructor”) są zakazane.
+ */
 function keyOf(name) {
-  return clean(name, 24).toLowerCase();
+  const key = clean(name, 24).toLowerCase();
+  if (key in Object.prototype) UserError.fail('Wybierz inne imię.');
+  return key;
 }
 
 /** Losowy, krótki identyfikator do adresów i danych. */

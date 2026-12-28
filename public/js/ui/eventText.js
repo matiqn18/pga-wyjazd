@@ -43,7 +43,9 @@ const DESCRIBE = {
     e.hide.length && `ukrywa zakładki: ${e.hide.map(quoted).join(', ')}`,
     e.show.length && `pokazuje zakładki: ${e.show.map(quoted).join(', ')}`,
   ].filter(Boolean).join('; '),
-  person_rename: e => `zmienia imię ${quoted(e.from)} na ${quoted(e.to)}`,
+  person_rename: e => `zmienia imię ${quoted(e.from)} na ${quoted(e.to)}${e.release ? ' i zwalnia stare imię' : ''}`,
+  media_del: e => `przenosi do kosza plik ${quoted(e.file)} (autor: ${esc(e.owner)})`,
+  media_restore: e => `przywraca z kosza plik ${quoted(e.file)} (autor: ${esc(e.owner)})`,
   person_del: e => `usuwa osobę ${quoted(e.to)}`,
 };
 

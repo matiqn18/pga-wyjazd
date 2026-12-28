@@ -1,282 +1,334 @@
 /**
- * Ruletka jak z kasyna: koło z imionami, kulka, światełka, na końcu konfetti i śnieg.
+ * Ruletka jak dworcowy zegar: koło z imionami, kulka, najazd kamery, konfetti i śnieg.
+ * Kołem kręci się ręką. Jasne pola (rózga, rybka, pudło) znaczą „kręć jeszcze raz”;
+ * ile razy, losuje się po cichu (od 1 do MAX_SPINS kręceń), a grający tego nie widzi.
  * Wynik jest znany z góry (odszyfrowany los) – koło tylko go pokazuje, niczego nie losuje.
  *
  * new Roulette({ names, winner, sound, onSound }).play() → Promise<boolean>:
- * true = kulka doleciała (albo „Pomiń”), false = okno zamknięte przed wynikiem.
+ * true = kulka trafiła w osobę, false = okno zamknięte przed wynikiem.
  */
+import { shuffled } from '../core/shuffled.js';
+import { GameDialog } from './GameDialog.js';
 
 const TAU = Math.PI * 2;
-const SPIN_MS = 9000;
-const MIN_POCKETS = 12;
-const COLORS = { red: '#c8213f', black: '#1b1f3b', green: '#12805c', gold: '#ffd24d', wood: '#6b3520', paper: '#ffffff' };
-const CONFETTI = ['#ffd24d', '#2cc5b3', '#ff7aa2', '#b3a3ff', '#6cbcff', '#ff9a4d', '#ffffff'];
-const FONT = '"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif';
+const SPIN_MS = 7000;
+const MAX_SPINS = 5;
+const MISS_MS = 1700; // ile widać pudło, zanim można kręcić dalej
+const MIN_NAMES = 8;
+const FISH = '🐟';
+const MISSES = [
+  { miss: 'Rózga', text: 'Rózga! Kręć jeszcze raz' },
+  { miss: FISH, text: 'Rybka! Kręć jeszcze raz' },
+  { miss: 'Pudło', text: 'Pudło! Kręć jeszcze raz' },
+];
+const MAX_IMAGE = 2400; // bok obrazka koła w pikselach
+const FONT = '"Sofia Sans Extra Condensed", "Arial Narrow", sans-serif';
+const COLORS = { page: '#85ced1', pink: '#d11a76', ink: '#0e3a47', silver: '#dce4e7', white: '#ffffff', ball: '#ffe14d' };
+/** Promienie jako ułamek promienia całego koła. */
+const RING = { rotor: 0.8, names: 0.785, pocketOut: 0.565, pocketIn: 0.455, track: 0.895 };
 
 const clamp = x => Math.max(0, Math.min(1, x));
 const mod = (x, n) => ((x % n) + n) % n;
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
 
-/** Dźwięki z Web Audio, bez plików. Włącza je dopiero stuknięcie (tak wymagają przeglądarki). */
-class Sounds {
-  constructor(on) {
-    this.on = on;
-  }
-
-  tone(freq, { at = 0, length = 0.05, type = 'triangle', volume = 0.12 } = {}) {
-    if (!this.on) return;
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    this.context = this.context || new AudioContext();
-    if (this.context.state === 'suspended') this.context.resume();
-    const start = this.context.currentTime + at;
-    const osc = this.context.createOscillator();
-    const gain = this.context.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(volume, start);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    osc.connect(gain).connect(this.context.destination);
-    osc.start(start);
-    osc.stop(start + length);
-  }
-
-  tick() { this.tone(1500 + Math.random() * 500, { length: 0.03, type: 'square', volume: 0.04 }); }
-
-  fanfare() {
-    [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, { at: i * 0.13, length: i === 5 ? 0.9 : 0.25 }));
-  }
-
-  close() { this.context?.close(); }
+function image(size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.round(size);
+  const c = canvas.getContext('2d');
+  c.translate(canvas.width / 2, canvas.height / 2);
+  c.scale(canvas.width / 2, canvas.width / 2); // dalej promień koła = 1
+  return { canvas, c };
 }
 
-export class Roulette {
-  constructor({ names, winner, sound = false, onSound = () => {} }) {
-    this.winner = winner;
+function ring(c, outer, inner, fill) {
+  c.beginPath();
+  c.arc(0, 0, outer, 0, TAU);
+  if (inner) c.arc(0, 0, inner, 0, TAU, true);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+export class Roulette extends GameDialog {
+  constructor(options) {
+    super(options);
     // Mało osób: imiona powtarzają się na kole, żeby wyglądało jak prawdziwe.
-    const once = [...names].sort(() => Math.random() - 0.5);
-    this.pockets = Array.from({ length: Math.ceil(MIN_POCKETS / once.length) }, () => once).flat();
-    this.step = TAU / this.pockets.length;
-    const matching = this.pockets.flatMap((n, i) => (n === winner ? [i] : []));
-    this.target = matching[Math.floor(Math.random() * matching.length)];
-    this.sounds = new Sounds(sound);
-    this.onSound = onSound;
-    this.particles = [];
-    this.done = false;
-    this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const once = shuffled(this.names);
+    const all = Array.from({ length: Math.ceil(MIN_NAMES / once.length) }, () => once).flat();
+    // Różowe, czarne, jasne: po każdych dwóch osobach jedno pole „kręć dalej”.
+    this.pockets = [];
+    for (let i = 0; i < all.length; i += 2) {
+      all.slice(i, i + 2).forEach((name, j) => this.pockets.push({ name, label: name, color: j ? COLORS.ink : COLORS.pink }));
+      const miss = MISSES[i / 2 % MISSES.length];
+      this.pockets.push({ ...miss, label: miss.miss, color: COLORS.silver });
+    }
+    this.pocketAngle = TAU / this.pockets.length;
+    this.spins = 1 + Math.floor(Math.random() * MAX_SPINS); // za którym razem kulka trafi w osobę
+    this.used = 0;
+    this.state = 'idle'; // idle → spin → miss → idle … albo done
+    this.wheelAngle = Math.random() * TAU;
+    this.ballAngle = 0;  // względem koła
+    this.ballRadius = RING.track;
+    this.target = 0;
+    this.zoom = 0;   // 0 = całe koło, 1 = zbliżenie na wylosowaną przegródkę
+    this.glow = 0;   // podświetlenie wyniku
   }
 
-  play() {
-    this.build();
-    this.element.showModal();
-    this.resize();
-    this.wheelImage = this.drawWheel();
-    this.startedAt = performance.now();
-    if (this.calm) this.finish();
-    else this.frame = requestAnimationFrame(t => this.loop(t));
-    return new Promise(resolve => {
-      this.element.addEventListener('close', () => {
-        cancelAnimationFrame(this.frame);
-        window.removeEventListener('resize', this.onResize);
-        this.sounds.close();
-        this.element.remove();
-        resolve(this.done);
-      });
-    });
-  }
+  get title() { return 'Ruletka Mikołajek'; }
+  get className() { return 'roulette'; }
 
-  build() {
-    this.element = document.createElement('dialog');
-    this.element.className = 'roulette';
-    this.element.setAttribute('aria-label', 'Ruletka Mikołajek');
-    this.element.innerHTML = `
-      <canvas class="roulette-sky" aria-hidden="true"></canvas>
-      <div class="roulette-in">
-        <p class="roulette-lead">Robisz prezent dla…</p>
-        <canvas class="roulette-wheel" aria-hidden="true"></canvas>
-        <p class="roulette-name" aria-hidden="true">&nbsp;</p>
-        <p class="sr" role="status"></p>
-        <div class="roulette-actions">
-          <button type="button" class="btn-line" data-sound></button>
-          <button type="button" class="btn-line" data-skip>Pomiń</button>
-          <button type="button" class="btn-line" data-animate hidden>Pokaż animację</button>
-          <button type="button" class="btn" data-done hidden>Zobacz dane do paczki</button>
+  markup() {
+    return `<canvas class="roulette-wheel" aria-hidden="true"></canvas>
+      <button type="button" class="roulette-grab" aria-label="Zakręć kołem"></button>
+      <div class="roulette-hud">
+        <div class="roulette-plate" aria-hidden="true">
+          <span class="roulette-lead"></span>
+          <strong class="roulette-name">&nbsp;</strong>
         </div>
+        <p class="sr" role="status"></p>
+        ${this.actions()}
       </div>`;
-    document.body.append(this.element);
-    const q = s => this.element.querySelector(s);
-    this.sky = q('.roulette-sky');
-    this.canvas = q('.roulette-wheel');
-    this.label = q('.roulette-name');
-    this.status = q('[role=status]');
-    this.soundButton = q('[data-sound]');
-    this.skipButton = q('[data-skip]');
-    this.doneButton = q('[data-done]');
-    this.animateButton = q('[data-animate]');
-    this.animateButton.addEventListener('click', () => this.animate());
-    this.showSound();
-    this.soundButton.addEventListener('click', () => {
-      this.sounds.on = !this.sounds.on;
-      this.onSound(this.sounds.on);
-      this.showSound();
-      this.sounds.tick();
-    });
-    this.skipButton.addEventListener('click', () => this.finish());
-    this.doneButton.addEventListener('click', () => this.element.close());
-    this.onResize = () => {
-      this.resize();
-      this.wheelImage = this.drawWheel();
-      if (this.calm) this.drawScene(1, 0);
-    };
-    window.addEventListener('resize', this.onResize);
   }
 
-  showSound() {
-    this.soundButton.textContent = this.sounds.on ? 'Dźwięk: włączony' : 'Dźwięk: wyłączony';
-    this.soundButton.setAttribute('aria-pressed', this.sounds.on);
+  start() {
+    this.lead = this.$('.roulette-lead');
+    this.label = this.$('.roulette-name');
+    this.status = this.$('[role=status]');
+    this.lastFrame = performance.now();
+    this.bindWheel();
+    this.ready('Złap koło i zakręć');
+    // Czcionka strony mogła się jeszcze nie wczytać, gdy powstawał obrazek z imionami.
+    document.fonts?.load(`700 20px ${FONT}`).then(() => { if (this.element.open) this.rotor = this.drawRotor(); }, () => {});
   }
 
+  /** Wymiary ekranu i obrazki, które potem tylko się obracają i skalują. */
   resize() {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.size = this.canvas.clientWidth;
-    this.canvas.width = this.canvas.height = Math.round(this.size * this.dpr);
-    this.sky.width = Math.round(this.sky.clientWidth * this.dpr);
-    this.sky.height = Math.round(this.sky.clientHeight * this.dpr);
-  }
-
-  /** System ma wyłączone animacje, ale ta osoba chce zobaczyć kręcenie. */
-  animate() {
-    this.calm = false;
-    this.done = false;
-    this.element.classList.remove('is-done');
-    this.animateButton.hidden = this.doneButton.hidden = true;
-    this.skipButton.hidden = false;
-    this.skipButton.focus();
-    this.startedAt = performance.now();
-    this.frame = requestAnimationFrame(t => this.loop(t));
+    this.canvas = this.$('.roulette-wheel');
+    this.hud = this.$('.roulette-hud');
+    this.grab = this.$('.roulette-grab');
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    this.dpr = dpr;
+    this.w = this.canvas.width = Math.round(w * dpr);
+    this.h = this.canvas.height = Math.round(h * dpr);
+    const free = this.h - this.hud.offsetHeight * dpr;
+    this.R = Math.max(60, Math.min(this.w * 0.47, free * 0.46));
+    this.center = free / 2;
+    this.grab.style.height = `${free / dpr}px`;
+    this.focus = free * 0.46;
+    this.zoomScale = w < 600 ? 2.3 : 1.8;
+    this.imageSize = Math.min(MAX_IMAGE, this.R * 2 * this.zoomScale);
+    this.bowl = this.drawBowl();
+    this.rotor = this.drawRotor();
   }
 
   // ---------- ruch ----------
 
-  /**
-   * Położenie w chwili p (0…1). Kąt kulki względem koła zwalnia do środka wylosowanej
-   * przegródki, a koło zatrzymuje się tak, żeby ta przegródka była na górze.
-   */
-  position(p) {
-    const targetAngle = this.target * this.step;
-    const wheel = -Math.PI / 2 - targetAngle - TAU * 2.5 * (1 - p) ** 2;
-    const relative = targetAngle + TAU * 9 * (1 - p) ** 3;
-    // Kulka: najpierw po bandzie, potem spada i coraz niżej podskakuje na przegródkach.
-    const fall = clamp((p - 0.58) / 0.16);
-    const hops = p > 0.74 && p < 0.96 ? Math.abs(Math.sin((p - 0.74) / 0.22 * Math.PI * 3)) * 0.07 * (1 - (p - 0.74) / 0.22) : 0;
-    return { wheel, relative, radius: 0.885 - 0.4 * fall * fall + hops };
+  /** Koło obraca się za palcem albo myszką, a machnięcie puszcza je w ruch. */
+  bindWheel() {
+    let last = null, turned = 0;
+    const angleOf = e => Math.atan2(e.clientY * this.dpr - this.center, e.clientX * this.dpr - this.w / 2);
+    this.grab.addEventListener('pointerdown', e => {
+      if (this.state !== 'idle') return;
+      last = angleOf(e);
+      turned = 0;
+      this.grab.setPointerCapture(e.pointerId);
+    });
+    this.grab.addEventListener('pointermove', e => {
+      if (last === null) return;
+      const angle = angleOf(e);
+      const delta = mod(angle - last + Math.PI, TAU) - Math.PI;
+      last = angle;
+      turned += delta;
+      this.wheelAngle += delta;
+    });
+    const release = () => {
+      if (last === null) return;
+      last = null;
+      if (Math.abs(turned) > 0.25) this.spin(Math.sign(turned));
+      else this.lead.textContent = 'Złap koło, przeciągnij i puść';
+    };
+    this.grab.addEventListener('pointerup', release);
+    this.grab.addEventListener('pointercancel', release);
+    // Klawiatura i czytniki ekranu: samo „click” bez wskaźnika.
+    this.grab.addEventListener('click', e => { if (e.detail === 0) this.spin(1); });
   }
 
-  loop(now) {
-    const p = clamp((now - this.startedAt) / SPIN_MS);
-    if (!this.done) {
-      const { relative } = this.position(p);
-      const pocket = mod(Math.round(relative / this.step), this.pockets.length);
+  /** Koło czeka na zakręcenie. */
+  ready(text) {
+    this.state = 'idle';
+    this.lead.textContent = text;
+    this.label.textContent = 'Ruletka';
+    this.status.textContent = text;
+    this.element.classList.add('is-ready');
+    this.grab.focus({ preventScroll: true });
+  }
+
+  /** Rusza z miejsca, w którym koło i kulka stoją; kulka biegnie przeciwnie do koła. */
+  spin(direction) {
+    if (this.state !== 'idle') return;
+    this.used++;
+    const hit = this.used >= this.spins;
+    const matching = this.pockets.flatMap((pocket, i) => ((hit ? pocket.name === this.winner : pocket.miss) ? [i] : []));
+    this.target = matching[Math.floor(Math.random() * matching.length)];
+    const ballEnd = this.target * this.pocketAngle;
+    const wheelEnd = -Math.PI / 2 - ballEnd; // wylosowana przegródka staje na górze
+    this.run = {
+      hit, ballEnd, wheelEnd, fromRadius: this.ballRadius,
+      wheelTurn: direction * (TAU * 2 + mod(direction * (wheelEnd - this.wheelAngle), TAU)),
+      ballTurn: direction * (TAU * 7 + mod(direction * (this.ballAngle - ballEnd), TAU)),
+    };
+    this.state = 'spin';
+    this.lastPocket = null;
+    this.startedAt = performance.now();
+    this.element.classList.remove('is-ready');
+    this.lead.textContent = 'Kulka biegnie…';
+    this.status.textContent = 'Koło się kręci';
+  }
+
+  /** Położenie w chwili p (0…1) kręcenia, a poza nim – tam, gdzie wszystko stoi. */
+  position(p) {
+    if (this.state === 'idle') {
+      return { wheel: this.wheelAngle, angle: this.wheelAngle + this.ballAngle, relative: this.ballAngle, radius: this.ballRadius };
+    }
+    const { ballEnd, wheelEnd, wheelTurn, ballTurn, fromRadius } = this.run;
+    const wheel = wheelEnd - wheelTurn * (1 - p) ** 2;
+    const relative = ballEnd + ballTurn * (1 - p) ** 3;
+    // Kulka: najpierw po bandzie, potem spada i coraz niżej podskakuje na przegródkach.
+    const fall = clamp((p - 0.56) / 0.18);
+    const bounce = clamp((p - 0.74) / 0.22);
+    const hop = bounce > 0 && bounce < 1 ? Math.abs(Math.sin(bounce * Math.PI * 3)) * 0.075 * (1 - bounce) : 0;
+    return { wheel, angle: wheel + relative, relative, radius: mix(mix(fromRadius, RING.track, smooth(clamp(p / 0.06))), 0.51, fall * fall) + hop };
+  }
+
+  draw(now) {
+    const dt = Math.min(60, Math.max(0, now - this.lastFrame));
+    this.lastFrame = now;
+    const spinning = this.state === 'spin';
+    const p = spinning ? clamp((now - this.startedAt) / SPIN_MS) : 1;
+    if (spinning) {
+      const pocket = mod(Math.round(this.position(p).relative / this.pocketAngle), this.pockets.length);
       if (pocket !== this.lastPocket) {
         this.lastPocket = pocket;
-        this.label.textContent = this.pockets[pocket];
-        if (p > 0.6) {
+        this.label.textContent = this.pockets[pocket].label;
+        if (p > 0.56) {
           this.sounds.tick();
           navigator.vibrate?.(6);
         } else if (pocket % 3 === 0) this.sounds.tick();
       }
-      if (p >= 1) this.finish();
+      if (p >= 1) this.land();
     }
-    this.drawScene(this.done ? 1 : p, now);
-    this.drawParticles();
-    if (this.element.open) this.frame = requestAnimationFrame(t => this.loop(t));
+    const ease = 1 - Math.exp(-dt / 160);
+    const landed = this.state === 'miss' || this.state === 'done';
+    this.zoom += ((this.state === 'idle' ? 0 : smooth(clamp((p - 0.6) / 0.32))) - this.zoom) * ease;
+    this.glow += ((landed ? 1 : 0) - this.glow) * ease;
+    this.drawScene(p);
   }
 
-  finish() {
-    if (this.done) return;
-    this.done = true;
+  land() {
+    this.wheelAngle = this.run.wheelEnd;
+    this.ballAngle = this.run.ballEnd;
+    this.ballRadius = 0.51;
+    if (this.run.hit) {
+      this.state = 'done';
+      return this.win();
+    }
+    this.state = 'miss';
+    const { miss, text } = this.pockets[this.target];
+    this.lead.textContent = 'Puste pole';
+    this.label.textContent = miss;
+    this.missSound();
+    setTimeout(() => { if (this.element.open) this.ready(text); }, MISS_MS);
+  }
+
+  showWinner() {
+    this.lead.textContent = 'Robisz prezent dla';
     this.label.textContent = this.winner;
     this.status.textContent = `Robisz prezent dla: ${this.winner}`;
-    this.element.classList.add('is-done');
-    this.skipButton.hidden = true;
-    this.doneButton.hidden = false;
-    this.doneButton.focus();
-    this.sounds.fanfare();
-    if (this.calm) {
-      this.animateButton.hidden = false;
-      return this.drawScene(1, 0);
-    }
-    navigator.vibrate?.([60, 50, 60, 50, 180]);
-    this.burst();
+    this.grab.hidden = true;
   }
 
-  // ---------- rysowanie ----------
+  // ---------- obrazki ----------
 
-  /** Koło rysowane raz do osobnego obrazka; w animacji tylko się obraca. */
-  drawWheel() {
-    const image = document.createElement('canvas');
-    image.width = image.height = this.canvas.width;
-    const c = image.getContext('2d');
-    const R = image.width / 2;
-    c.translate(R, R);
-    const n = this.pockets.length;
-    const circle = (r, fill, stroke, width = 0.008) => {
-      c.beginPath();
-      c.arc(0, 0, r * R, 0, TAU);
-      if (fill) { c.fillStyle = fill; c.fill(); }
-      if (stroke) { c.strokeStyle = stroke; c.lineWidth = width * R; c.stroke(); }
-    };
-    for (let i = 0; i < n; i++) {
-      const from = (i - 0.5) * this.step;
+  /** Kreska od promienia do promienia, pod kątem (w obrotach). */
+  mark(c, turn, from, to, width, color) {
+    c.save();
+    c.rotate(turn * TAU);
+    c.fillStyle = color;
+    c.fillRect(from, -width / 2, to - from, width);
+    c.restore();
+  }
+
+  /** Nieruchoma tarcza dworcowego zegara: biały tor kulki z kreskami minut. */
+  drawBowl() {
+    const { canvas, c } = image(this.imageSize);
+    ring(c, 0.995, 0, COLORS.ink);
+    ring(c, 0.955, 0, COLORS.white);
+    for (let i = 0; i < 60; i++) {
+      const hour = i % 5 === 0;
+      this.mark(c, i / 60, hour ? 0.845 : 0.9, 0.94, hour ? 0.024 : 0.009, COLORS.ink);
+    }
+    return canvas;
+  }
+
+  /** Obracająca się część: przegródki z imionami, a w środku mały zegar. */
+  drawRotor() {
+    const { canvas, c } = image(this.imageSize);
+    ring(c, RING.rotor + 0.015, 0, COLORS.ink);
+    this.pockets.forEach(({ color }, i) => {
+      const from = (i - 0.5) * this.pocketAngle;
       c.beginPath();
       c.moveTo(0, 0);
-      c.arc(0, 0, 0.83 * R, from, from + this.step);
+      c.arc(0, 0, RING.rotor, from, from + this.pocketAngle);
       c.closePath();
-      // Przy nieparzystej liczbie jedna przegródka jest zielona, jak zero.
-      c.fillStyle = n % 2 && i === 0 ? COLORS.green : i % 2 ? COLORS.red : COLORS.black;
+      c.fillStyle = color;
       c.fill();
-      c.strokeStyle = COLORS.gold;
-      c.lineWidth = 0.008 * R;
-      c.stroke();
-    }
-    c.fillStyle = COLORS.paper;
-    c.textAlign = 'right';
+    });
+    ring(c, RING.pocketOut, RING.pocketIn, 'rgba(14, 58, 71, 0.3)'); // rowek na kulkę
+    this.pockets.forEach((_, i) => this.mark(c, (i + 0.5) / this.pockets.length, RING.pocketIn, RING.rotor, 0.008, COLORS.white));
+    this.drawNames(c);
+    ring(c, RING.pocketIn + 0.012, 0, COLORS.ink);
+    ring(c, RING.pocketIn - 0.02, 0, COLORS.white);
+    for (let i = 0; i < 12; i++) this.mark(c, i / 12, 0.35, 0.41, 0.022, COLORS.ink);
+    this.mark(c, 0.62, -0.06, 0.24, 0.045, COLORS.ink);
+    this.mark(c, 0.95, -0.06, 0.34, 0.035, COLORS.ink);
+    this.mark(c, 0.3, -0.1, 0.3, 0.014, COLORS.pink);
+    ring(c, 0.045, 0, COLORS.pink);
+    return canvas;
+  }
+
+  drawNames(c) {
+    // Czcionki liczone w pikselach obrazka: przy promieniu 1 przeglądarka zaokrągla je za mocno.
+    const px = this.imageSize / 2;
+    const width = (RING.names - RING.pocketOut - 0.03) * px;
+    const fontSize = Math.min(0.125, this.pocketAngle * 0.42) * px;
+    c.save();
+    c.scale(1 / px, 1 / px);
+    c.textAlign = 'center';
     c.textBaseline = 'middle';
-    const fontSize = Math.min(0.085, this.step * 0.4) * R;
-    const width = 0.255 * R;
-    this.pockets.forEach((name, i) => {
+    this.pockets.forEach(({ label: name, miss }, i) => {
       c.save();
-      c.rotate(i * this.step);
-      // Długie imię: najpierw mniejsza czcionka, dopiero potem ucięcie.
-      c.font = `700 ${fontSize}px ${FONT}`;
-      const scale = Math.max(0.55, Math.min(1, 0.97 * width / c.measureText(name).width));
-      c.font = `700 ${fontSize * scale}px ${FONT}`;
-      c.fillText(this.fit(c, name, width), 0.81 * R, 0);
+      c.fillStyle = miss ? COLORS.ink : COLORS.white;
+      c.rotate(i * this.pocketAngle);
+      if (name === FISH) { // na górze koła rybka ma pływać poziomo
+        c.translate((RING.names + RING.pocketOut) / 2 * px, 0);
+        c.rotate(Math.PI / 2);
+        c.font = `${fontSize * 1.3}px ${FONT}`;
+        c.fillText(FISH, 0, 0);
+        c.restore();
+        return;
+      }
+      // Długie imię: najpierw mniejsza czcionka, dopiero potem ucięcie. Krok po kroku,
+      // bo szerokość liter nie maleje równo z rozmiarem.
+      let size = fontSize;
+      do {
+        c.font = `700 ${size}px ${FONT}`;
+        size *= 0.95;
+      } while (c.measureText(name).width > width && size > fontSize * 0.36);
+      c.fillText(this.fit(c, name, width), (RING.names + RING.pocketOut) / 2 * px, 0);
       c.restore();
     });
-    // Rowek na kulkę i środek koła.
-    c.beginPath();
-    c.arc(0, 0, 0.54 * R, 0, TAU);
-    c.arc(0, 0, 0.43 * R, 0, TAU, true);
-    c.fillStyle = 'rgba(0, 0, 0, 0.28)';
-    c.fill();
-    circle(0.54, null, COLORS.gold);
-    const bowl = c.createRadialGradient(0, 0, 0, 0, 0, 0.43 * R);
-    bowl.addColorStop(0, '#a85c36');
-    bowl.addColorStop(1, COLORS.wood);
-    circle(0.43, bowl, COLORS.gold, 0.012);
-    for (let i = 0; i < 4; i++) {
-      c.save();
-      c.rotate(i * TAU / 4);
-      c.fillStyle = COLORS.gold;
-      c.fillRect(0, -0.018 * R, 0.3 * R, 0.036 * R);
-      c.beginPath();
-      c.arc(0.31 * R, 0, 0.038 * R, 0, TAU);
-      c.fill();
-      c.restore();
-    }
-    circle(0.13, COLORS.gold, COLORS.black, 0.012);
-    circle(0.06, COLORS.paper, COLORS.black, 0.01);
-    return image;
+    c.restore();
   }
 
   fit(c, name, width) {
@@ -286,103 +338,66 @@ export class Roulette {
     return letters.join('') + '…';
   }
 
-  drawScene(p, now) {
+  // ---------- klatka ----------
+
+  drawScene(p) {
     const c = this.canvas.getContext('2d');
-    const R = this.canvas.width / 2;
-    const { wheel, relative, radius } = this.position(p);
+    const { wheel, angle, radius } = this.position(p);
+    const R = this.R * mix(1, this.zoomScale, this.zoom);
+    const x = this.w / 2;
+    const y = mix(this.center, this.focus + 0.64 * R, this.zoom);
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.clearRect(0, 0, R * 2, R * 2);
-    c.translate(R, R);
-    // Banda z migającymi żarówkami.
-    c.beginPath();
-    c.arc(0, 0, 0.985 * R, 0, TAU);
-    c.fillStyle = COLORS.wood;
-    c.fill();
-    c.strokeStyle = COLORS.black;
-    c.lineWidth = 0.014 * R;
-    c.stroke();
-    const bulbs = 32;
-    const phase = Math.floor(now / (this.done ? 220 : 130));
-    for (let i = 0; i < bulbs; i++) {
-      const lit = this.done ? (i + phase) % 2 === 0 : (i + phase) % 4 === 0;
-      const a = i * TAU / bulbs;
-      c.beginPath();
-      c.arc(Math.cos(a) * 0.945 * R, Math.sin(a) * 0.945 * R, 0.017 * R, 0, TAU);
-      c.fillStyle = lit ? '#fff3b0' : '#a87423';
-      c.fill();
-    }
+    c.fillStyle = COLORS.page;
+    c.fillRect(0, 0, this.w, this.h);
+    c.translate(x, y);
+    c.scale(R, R);
+    c.drawImage(this.bowl, -1, -1, 2, 2);
     c.save();
     c.rotate(wheel);
-    c.drawImage(this.wheelImage, -R, -R);
-    if (this.done) {
-      c.beginPath();
-      c.arc(0, 0, 0.83 * R, (this.target - 0.5) * this.step, (this.target + 0.5) * this.step);
-      c.arc(0, 0, 0.43 * R, (this.target + 0.5) * this.step, (this.target - 0.5) * this.step, true);
-      c.closePath();
-      c.strokeStyle = COLORS.paper;
-      c.lineWidth = 0.022 * R;
-      c.stroke();
-    }
+    c.drawImage(this.rotor, -1, -1, 2, 2);
+    if (this.glow > 0.01) this.drawGlow(c);
     c.restore();
-    const angle = wheel + relative;
-    const x = Math.cos(angle) * radius * R, y = Math.sin(angle) * radius * R;
-    const ball = c.createRadialGradient(x - 0.012 * R, y - 0.012 * R, 0, x, y, 0.036 * R);
-    ball.addColorStop(0, '#ffffff');
-    ball.addColorStop(1, '#b9bdd4');
+    // Smuga za kulką, dopóki jest szybka.
+    if (this.state === 'spin' && p > 0.06 && p < 0.8) {
+      for (let i = 10; i > 0; i--) {
+        const past = this.position(Math.max(0, p - i * 0.0022));
+        c.beginPath();
+        c.arc(Math.cos(past.angle) * past.radius, Math.sin(past.angle) * past.radius, 0.026, 0, TAU);
+        c.fillStyle = `rgba(14, 58, 71, ${0.16 * (1 - i / 11)})`;
+        c.fill();
+      }
+    }
+    this.drawBall(c, Math.cos(angle) * radius, Math.sin(angle) * radius);
+  }
+
+  drawBall(c, x, y) {
     c.beginPath();
-    c.arc(x, y, 0.034 * R, 0, TAU);
-    c.fillStyle = ball;
+    c.arc(x, y, 0.03, 0, TAU);
+    c.fillStyle = COLORS.ball;
     c.fill();
-    c.strokeStyle = COLORS.black;
-    c.lineWidth = 0.007 * R;
+    c.strokeStyle = COLORS.ink;
+    c.lineWidth = 0.008;
     c.stroke();
   }
 
-  // ---------- konfetti i śnieg ----------
-
-  burst() {
-    const w = this.sky.width, h = this.sky.height, d = this.dpr;
-    for (let i = 0; i < 170; i++) {
-      const left = i % 2 === 0;
-      this.particles.push({
-        x: left ? 0 : w, y: h * 0.75,
-        vx: (left ? 1 : -1) * (3 + Math.random() * 11) * d, vy: -(8 + Math.random() * 13) * d,
-        size: (5 + Math.random() * 6) * d, spin: Math.random() * TAU, color: CONFETTI[i % CONFETTI.length],
-      });
-    }
-    for (let i = 0; i < 70; i++) {
-      this.particles.push({ snow: true, x: Math.random() * w, y: -Math.random() * h, vy: (0.8 + Math.random() * 1.6) * d, size: (1.5 + Math.random() * 3) * d, spin: Math.random() * TAU });
-    }
-  }
-
-  drawParticles() {
-    if (!this.particles.length) return;
-    const c = this.sky.getContext('2d');
-    const { width, height } = this.sky;
-    c.clearRect(0, 0, width, height);
-    for (const p of this.particles) {
-      p.spin += p.snow ? 0.02 : 0.15;
-      if (p.snow) {
-        p.x += Math.sin(p.spin) * 0.5 * this.dpr;
-        p.y += p.vy;
-        if (p.y > height) p.y = -10; // śnieg pada, dopóki okno jest otwarte
-        c.beginPath();
-        c.arc(p.x, p.y, p.size, 0, TAU);
-        c.fillStyle = 'rgba(255, 255, 255, 0.8)';
-        c.fill();
-        continue;
-      }
-      p.vx *= 0.985;
-      p.vy = Math.min(p.vy + 0.32 * this.dpr, 4 * this.dpr);
-      p.x += p.vx;
-      p.y += p.vy;
-      c.save();
-      c.translate(p.x, p.y);
-      c.rotate(p.spin);
-      c.fillStyle = p.color;
-      c.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2 * Math.max(0.2, Math.abs(Math.cos(p.spin * 1.7))));
-      c.restore();
-    }
-    this.particles = this.particles.filter(p => p.snow || p.y < height + 20);
+  /** Wynik: reszta koła przygasa, a wylosowana przegródka ma żółtą ramkę. */
+  drawGlow(c) {
+    const from = (this.target - 0.5) * this.pocketAngle, to = from + this.pocketAngle;
+    c.beginPath();
+    c.arc(0, 0, RING.rotor, to, from + TAU);
+    c.arc(0, 0, RING.pocketIn, from + TAU, to, true);
+    c.closePath();
+    c.fillStyle = `rgba(133, 206, 209, ${0.72 * this.glow})`;
+    c.fill();
+    c.beginPath();
+    c.arc(0, 0, RING.rotor, from, to);
+    c.arc(0, 0, RING.pocketIn, to, from, true);
+    c.closePath();
+    c.save();
+    c.globalAlpha = this.glow;
+    c.strokeStyle = COLORS.ball;
+    c.lineWidth = 0.02;
+    c.stroke();
+    c.restore();
   }
 }

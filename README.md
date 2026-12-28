@@ -36,16 +36,20 @@ $env:PASSWORD="test"; node server.js   # PowerShell
 
 ## Ustawienia
 
-- `PASSWORD` – wspólne hasło ekipy; bez niego strona jest otwarta
+- `PASSWORD` – wspólne hasło ekipy; bez niego serwer nie wystartuje, chyba że ustawisz `OPEN=1` (strona otwarta dla każdego)
 - `ADMIN_PASSWORD` – hasło admina („Tryb admina” na dole strony): edycja i usuwanie wszystkich pomysłów i wydatków, zmiana imion, usuwanie osób, wybór zakładek widocznych dla ekipy (np. po wyjeździe zostają tylko Wydatki, Zdjęcia i Mikołajki); puste = wyłączone
 - `GUEST_PASSWORD` – hasło gości do podstrony `/gdzie` (samo „Gdzie kto jest”); goście to osobna grupa: widzą tylko siebie, w głównej aplikacji i w eksporcie się nie pojawiają; puste = wyłączone
 - `TITLE` – nagłówek strony
 - `DAYS` – dni i pory dnia, np. `Piątek:rano,popołudnie,wieczór;Sobota:rano,popołudnie,wieczór`
 
+Zmiana imienia przez admina: stare imię zostaje przy tej osobie (jej telefon sam przejdzie na nowe) albo jest zwalniane,
+gdy używa go też ktoś inny. Po zwolnieniu telefony z tym imieniem pytają, kto przy nich jest, a zdjęcia i los poprzedniej osoby zostają przy niej.
+
 ## Dane
 
-Jeden plik `/data/pga.json` na wolumenie `pga-data` (lokalnie `data/pga.json`, poza repo).
-Przy starcie serwer robi kopię do `data/backup/` (5 ostatnich).
+Jeden plik `data/pga.json` (poza repo), w kontenerze widoczny jako `/data/pga.json`.
+Kopie trafiają do `data/backup/`: przy starcie serwera (5 ostatnich) i raz dziennie, przed pierwszą zmianą danego dnia (`pga-dzien-…`, 14 ostatnich).
+Gdy `pga.json` jest uszkodzony, serwer nie startuje i nie rusza kopii: zatrzymaj kontener, skopiuj wybraną kopię na `data/pga.json` i uruchom ponownie.
 Pobranie: link na dole strony albo `/api/export` (po zalogowaniu).
 
 Mikołajki: dane do paczek są w `pga.json` (bez nich w eksporcie JSON).
@@ -59,11 +63,13 @@ Losuje admin (bez `ADMIN_PASSWORD` każdy). Admin może przed losowaniem oznaczy
 Kolejny rok: „Zacznij nową edycję” (**nie** „Cofnij losowanie”, bo ono kasuje losy). Zapisy i dane do paczek się czyszczą, pary mieszkających razem zostają.
 Kto kogo miał poprzednio, serwer wie z zapisanych par. Wyjątek to losowanie z 2026, zrobione bez zapisu par: przy zapisie do następnej edycji
 przeglądarka otwiera stary los swoim kluczem i podaje, kogo ta osoba miała, a bez klucza wybiera się ją z listy.
-Wynik każdy odkrywa ruletką: jest ustalony wcześniej na serwerze, koło tylko go pokazuje.
+Wynik każdy odkrywa w grze wylosowanej z trzech zakrytych biletów: jednoręki bandyta (trafienie za 1.–10. razem), ruletka (1.–5.) albo plinko (1.–6.).
+Los jest ustalony wcześniej na serwerze, gra tylko go pokazuje.
 Działa tylko przez HTTPS (albo na localhost).
 
 Zdjęcia i filmy: pliki w `data/media/`, spis w `data/media.json`. Nie trafiają do eksportu JSON ani do `backup/`.
 Wysyłanie idzie kawałkami po 8 MB (działa też za Cloudflare, przerwane połączenie wznawia się samo), duplikaty są pomijane.
+Usunięty plik leży 30 dni w koszu (dalej zajmuje miejsce na dysku), a usunięcie widać w historii. Przywraca admin (bez `ADMIN_PASSWORD` każdy).
 ZIP składa się w locie, bez kompresji i bez zapisu na dysk; powyżej 4 GB jako ZIP64. Serwer odmawia przyjęcia pliku, gdy na dysku zostałoby mniej niż 1 GB.
 
 ## Struktura kodu
@@ -92,7 +98,7 @@ src/
   http/
     HttpServer.js            trasy, odpowiedzi JSON
     Auth.js TokenSigner.js RateLimiter.js   hasło ekipy, tryb admina, limit prób
-    StaticFiles.js           pliki z public/ z wersjami w adresach (?v=…)
+    StaticFiles.js           pliki z public/ z wersjami w adresach (?v=…), trzymane w pamięci przeglądarki
     MediaRoutes.js           trasy /api/media…: spis, wysyłanie, usuwanie, ZIP
     LockerSearch.js          wyszukiwanie paczkomatów (publiczne API InPost)
 public/
@@ -102,8 +108,10 @@ public/
   js/GuestApp.js             podstrona gości: WherePanel + logowanie i wybór imienia
   js/core/                   Api, Identity, Prefs, Toast, format, dom, Uploader (wysyłanie plików), SantaKey (klucz Mikołajek)
   js/model/TripModel.js      pytania o stan: oceny, plan, bilans, przelewy
-  js/ui/                     wspólne kawałki HTML, opisy historii, Roulette (ruletka Mikołajek)
+  js/model/EventLog.js       historia: koniec ze stanu, starsze porcje na żądanie
+  js/ui/                     wspólne kawałki HTML, opisy historii, gry Mikołajek: GamePicker (wybór biletu), GameDialog (baza), SlotMachine (jednoręki bandyta), Roulette, Plinko
   js/views/                  zakładki (klasa View) + DragController, WherePanel
+  js/views/santa/            części Mikołajek: SantaKeys (klucz), SantaSignup (zapis), SantaOrganizer (panel admina), SantaResult (los)
   js/dialogs/                okna (klasa Dialog)
 ```
 

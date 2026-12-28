@@ -48,9 +48,12 @@ class Locations extends Service {
     if (this.log) this.record(actor, 'locate_off');
   }
 
+  /** Usuwa wygasłe pozycje z danych; zwraca true, jeśli jakieś były. */
   dropExpired() {
     const now = Date.now();
-    for (const [key, l] of Object.entries(this.map)) if (now - l.t >= this.ttl) delete this.map[key];
+    const expired = Object.entries(this.map).filter(([, l]) => now - l.t >= this.ttl);
+    for (const [key] of expired) delete this.map[key];
+    return expired.length > 0;
   }
 }
 

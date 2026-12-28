@@ -82,7 +82,7 @@ class Santa extends Service {
 
   requireListed(key) {
     key = String(key ?? '');
-    if (!this.santa.people[key]) UserError.fail('Tej osoby nie ma na liście Mikołajek.');
+    if (!Object.hasOwn(this.santa.people, key)) UserError.fail('Tej osoby nie ma na liście Mikołajek.');
     return key;
   }
 
@@ -268,7 +268,7 @@ class Santa extends Service {
     this.requireOrganizer(ctx);
     if (this.drawn) UserError.fail('Najpierw cofnij losowanie.');
     key = String(key ?? '');
-    if (!this.santa.people[key]) UserError.fail('Tej osoby nie ma na liście.');
+    if (!Object.hasOwn(this.santa.people, key)) UserError.fail('Tej osoby nie ma na liście.');
     delete this.santa.people[key];
     this.record(actor, 'santa_remove', { to: this.nameOf(key), ...(ctx.admin ? { admin: true } : {}) });
   }

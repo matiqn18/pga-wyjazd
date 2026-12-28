@@ -8,6 +8,7 @@ const UserError = require('../util/UserError');
 const { keyOf } = require('../util/text');
 
 const MAX_BODY = 16 * 1024;
+const CLEANUP_MS = 5 * 60e3; // co ile znikają wygasłe lokalizacje i stare pliki z kosza
 
 /** Odpowiedź tekstowa albo JSON, zawsze bez cache. */
 function send(res, status, body, headers = {}) {
@@ -54,6 +55,7 @@ function readJson(req) {
  *   POST /api/login, /api/logout  – hasło ekipy
  *   POST /api/adminLogin, /api/adminLogout
  *   GET  /api/state?v=N           – stan (albo {unchanged}), GET /api/export – cały plik danych
+ *   GET  /api/events?before=N     – starsza porcja historii
  *   POST /api/<akcja>             – zmiany przez Actions
  *   /api/media…                   – zdjęcia i filmy (MediaRoutes)
  *   POST /api/santa/mine          – Mikołajki: własne dane i zaszyfrowany los (z tokenem)
@@ -80,6 +82,7 @@ class HttpServer {
       'POST /api/adminLogin': (req, res) => this.adminLogin(req, res),
       'POST /api/adminLogout': (req, res) => this.adminLogout(req, res),
       'GET /api/state': (req, res, url) => this.state(req, res, url),
+      'GET /api/events': (req, res, url) => send(res, 200, this.trip.eventsBefore(parseInt(url.searchParams.get('before'), 10))),
       'GET /api/export': (req, res) => this.export(req, res),
       'POST /api/santa/mine': (req, res) => this.santaMine(req, res),
       'GET /api/santa/amounts': (req, res) => send(res, 200, { rows: this.actions.santa.amounts({ admin: this.auth.isAdmin(req) }) }),
@@ -99,6 +102,9 @@ class HttpServer {
         if (!res.headersSent) send(res, 500, { error: 'Błąd serwera.' });
       });
     });
+    this.cleanUp();
+    const timer = setInterval(() => this.cleanUp(), CLEANUP_MS).unref();
+    server.on('close', () => clearInterval(timer));
     server.listen(this.config.port, () => {
       const lock = this.config.password ? 'z hasłem' : 'BEZ HASŁA';
       console.log(`PGA: http://localhost:${this.config.port}  (${lock}, ${this.config.schedule.slots.size} pól, dane: ${this.store.file})`);
@@ -106,14 +112,33 @@ class HttpServer {
     return server;
   }
 
+  /** Lokalizacja ma zniknąć po swoim czasie także z pliku, nie tylko z ekranu; plik z kosza – z dysku. */
+  cleanUp() {
+    try {
+      if (this.actions.dropExpiredLocations()) this.store.write(this.trip.data);
+    } catch (e) {
+      console.error('Sprzątanie lokalizacji nieudane:', e.message);
+    }
+    try {
+      this.media.media.purgeTrash();
+    } catch (e) {
+      console.error('Sprzątanie kosza nieudane:', e.message);
+    }
+  }
+
   async handle(req, res) {
-    const url = new URL(req.url, 'http://x');
+    let url;
+    try {
+      url = new URL(req.url, 'http://x');
+    } catch {
+      return send(res, 400, 'Niepoprawny adres.');
+    }
     const route = `${req.method} ${url.pathname}`;
 
     if (url.pathname === '/healthz') return send(res, 200, 'ok');
     if (!url.pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Tylko GET.');
-      return this.files.serve(req, res, url.pathname, send);
+      return this.files.serve(req, res, url, send);
     }
     if (url.pathname.startsWith('/api/guest/')) return this.handleGuest(req, res, url, route);
     if (this.publicRoutes[route]) return this.publicRoutes[route](req, res, url);
@@ -198,9 +223,7 @@ class HttpServer {
 
   export(req, res) {
     const day = new Date().toISOString().slice(0, 10);
-    // Goście to osobna grupa, a dane do paczek z Mikołajek są prywatne: zostają tylko w pliku na serwerze.
-    const { guests, guestLocations, santa, ...teamData } = this.trip.data;
-    return send(res, 200, teamData, { 'Content-Disposition': `attachment; filename="pga-${day}.json"` });
+    return send(res, 200, this.trip.toExport(), { 'Content-Disposition': `attachment; filename="pga-${day}.json"` });
   }
 
   /** Bez zakładania osoby: pyta tylko o to, co już jest. */

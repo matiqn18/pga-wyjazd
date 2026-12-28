@@ -9,6 +9,7 @@ import { AdminDialog } from './dialogs/AdminDialog.js';
 import { ExpenseEditDialog } from './dialogs/ExpenseEditDialog.js';
 import { IdeaEditDialog } from './dialogs/IdeaEditDialog.js';
 import { LoginDialog } from './dialogs/LoginDialog.js';
+import { RenameDialog } from './dialogs/RenameDialog.js';
 import { WhoDialog } from './dialogs/WhoDialog.js';
 import { ExpensesView } from './views/ExpensesView.js';
 import { IdeasView } from './views/IdeasView.js';
@@ -49,6 +50,7 @@ export class App {
       admin: new AdminDialog(this),
       ideaEdit: new IdeaEditDialog(this),
       expenseEdit: new ExpenseEditDialog(this),
+      rename: new RenameDialog(this),
     };
     this.tabsPanel = new TabsPanel(this);
     this.currentName = this.prefs.get('widok', 'pomysly', Object.keys(this.views));
@@ -143,6 +145,11 @@ export class App {
     if (!this.state || !this.currentView.canRender()) return;
     if (!this.isTabVisible(this.currentName)) {
       this.currentName = Object.keys(this.views).find(name => this.isTabVisible(name));
+    }
+    if (this.identity.isReleased(this.state)) {
+      const old = this.identity.name;
+      this.identity.clear();
+      this.dialogs.who.open(`Admin zmienił imię osobie „${old}”, bo używa go też ktoś inny. Wybierz, kim jesteś.`);
     }
     this.identity.followAlias(this.state);
     this.renderHeader();

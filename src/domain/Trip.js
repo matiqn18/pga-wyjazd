@@ -3,6 +3,7 @@ const History = require('./History');
 const { SCHEMA, migrate } = require('./migrations');
 
 const LOCATION_TTL = 2 * 3600e3;
+const EVENTS_PAGE = 200; // tyle zdarzeń idzie ze stanem; starsze strona dobiera na żądanie
 
 const fresh = (locations, now) => Object.fromEntries(Object.entries(locations).filter(([, l]) => now - l.t < LOCATION_TTL));
 
@@ -19,6 +20,7 @@ const fresh = (locations, now) => Object.fromEntries(Object.entries(locations).f
  *   locations  { [klucz]: { lat, lng, acc, note, t } }           ważne LOCATION_TTL
  *   expenses   [ { id, title, amount, payer, split, settle?, byKey, at } ]   kwoty w groszach
  *   aliases    { [stary klucz]: nowy klucz }                     po zmianie imienia przez admina
+ *   released   [ { from, to, at } ]                              stare imię zwolnione dla kogoś innego: co przed `at` było `from`, należy do `to`
  *   events     [ { t, who, type, … } ]
  *   guests          { [klucz]: { name, joinedAt } }        goście z /gdzie, osobno od ekipy
  *   guestLocations  { [klucz]: { lat, lng, acc, note, t } }
@@ -32,7 +34,7 @@ class Trip {
   static emptyData() {
     return {
       schema: SCHEMA, v: 1, people: {}, ideas: [], interest: {}, board: { slots: {} },
-      plans: {}, locations: {}, expenses: [], aliases: {}, events: [],
+      plans: {}, locations: {}, expenses: [], aliases: {}, released: [], events: [],
       guests: {}, guestLocations: {},
       santa: { people: {}, boxes: {}, pairs: null, drawnAt: null, limit: null, exclusions: [], last: null },
       hiddenTabs: [],
@@ -93,7 +95,9 @@ class Trip {
       locations: fresh(d.locations, now),
       expenses: d.expenses,
       aliases: d.aliases,
-      events: d.events,
+      released: d.released,
+      events: d.events.slice(-EVENTS_PAGE),
+      eventsTotal: d.events.length,
       // Mikołajki: tylko kto jest na liście; dane do paczki, kwoty i losy są poza widokiem publicznym.
       santa: {
         drawnAt: d.santa.drawnAt,
@@ -103,6 +107,23 @@ class Trip {
         last: d.santa.last ? { drawnAt: d.santa.last.drawnAt, people: Object.keys(d.santa.last.people), known: Boolean(d.santa.last.pairs) } : null,
       },
     };
+  }
+
+  /** Porcja historii tuż przed zdarzeniem numer `before`: { from, events }, `from` = numer pierwszego. */
+  eventsBefore(before) {
+    const all = this.data.events;
+    const end = Number.isInteger(before) ? Math.max(0, Math.min(before, all.length)) : all.length;
+    const from = Math.max(0, end - EVENTS_PAGE);
+    return { from, events: all.slice(from, end) };
+  }
+
+  /**
+   * Dane do pobrania przez ekipę, bez wygasłych lokalizacji. Goście to osobna grupa,
+   * a dane do paczek z Mikołajek są prywatne: zostają tylko w pliku na serwerze.
+   */
+  toExport() {
+    const { guests, guestLocations, santa, ...teamData } = this.data;
+    return { ...teamData, locations: fresh(teamData.locations, Date.now()) };
   }
 
   /** To, co widzi gość na /gdzie: tylko goście i ich lokalizacje. */

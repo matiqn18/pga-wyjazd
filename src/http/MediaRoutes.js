@@ -1,4 +1,5 @@
 'use strict';
+const MediaStore = require('../media/MediaStore');
 const Zip = require('../media/Zip');
 const UserError = require('../util/UserError');
 const { keyOf } = require('../util/text');
@@ -8,10 +9,11 @@ const zipSafe = s => s.replace(/[<>:"/\\|?*]/g, '_').replace(/[. ]+$/, '') || '_
 
 /**
  * Trasy zdjęć i filmów (tylko ekipa):
- *   GET  /api/media                     – spis: [{ id, name, size, by, byKey, at }]
+ *   GET  /api/media                     – spis: [{ id, name, size, by, byKey, at }]; dla admina także `trash`
  *   POST /api/media/start               – { name, file, size } → { id, offset } albo { duplicate }
  *   PUT  /api/media/upload/<id>?offset= – surowy kawałek pliku → { offset } albo { done, item }
- *   POST /api/media/delete              – { name, id }: autor albo admin
+ *   POST /api/media/delete              – { name, id }: autor albo admin; plik trafia do kosza
+ *   POST /api/media/restore             – { name, id }: admin przywraca z kosza (bez ADMIN_PASSWORD każdy)
  *   GET  /api/media/zip?by=<klucz>      – wszystko (albo jednej osoby) jako ZIP, folder na osobę
  */
 class MediaRoutes {
@@ -22,9 +24,10 @@ class MediaRoutes {
   /** Zwraca false, gdy adres nie jest trasą zdjęć. */
   async handle(req, res, url) {
     const route = `${req.method} ${url.pathname}`;
-    if (route === 'GET /api/media') return this.list(res);
+    if (route === 'GET /api/media') return this.list(req, res);
     if (route === 'POST /api/media/start') return this.start(req, res);
     if (route === 'POST /api/media/delete') return this.remove(req, res);
+    if (route === 'POST /api/media/restore') return this.restore(req, res);
     if (route === 'GET /api/media/zip') return this.zip(req, res, url);
     const upload = url.pathname.match(/^\/api\/media\/upload\/([\w-]+)$/);
     if (req.method === 'PUT' && upload) return this.upload(req, res, upload[1], Number(url.searchParams.get('offset')));
@@ -38,18 +41,30 @@ class MediaRoutes {
     return actor;
   }
 
+  canRestore(req) {
+    return !this.trip.config.adminEnabled || this.auth.isAdmin(req);
+  }
+
   /** Aktualne imię autora (po zmianie imienia przez admina). */
   owner(item) {
-    const key = this.actions.people.canonicalKey(item.byKey);
+    const key = this.actions.people.keyAt(item.byKey, item.at);
     return { key, name: this.trip.data.people[key]?.name || item.by };
   }
 
-  list(res) {
-    const items = this.media.items.map(x => {
+  list(req, res) {
+    const view = x => {
       const owner = this.owner(x);
       return { id: x.id, name: x.name, size: x.size, at: x.at, by: owner.name, byKey: owner.key };
-    });
-    return this.send(res, 200, { items });
+    };
+    const body = { items: this.media.items.map(view) };
+    if (this.canRestore(req)) {
+      body.trash = this.media.trash.map(x => ({ ...view(x), deletedBy: x.deletedBy, expiresAt: x.deletedAt + MediaStore.TRASH_MS }));
+    }
+    return this.send(res, 200, body);
+  }
+
+  log(actor, type, item, extra = {}) {
+    if (this.actions.log(actor, type, { file: item.name, owner: this.owner(item).name, ...extra })) this.store.write(this.trip.data);
   }
 
   async start(req, res) {
@@ -72,9 +87,20 @@ class MediaRoutes {
     const body = await this.readJson(req);
     const actor = this.actor(body.name);
     const item = this.media.find(String(body.id ?? '')) || UserError.fail('Nie ma takiego pliku.');
-    if (this.owner(item).key !== actor.key && !this.auth.isAdmin(req)) UserError.fail('Usunąć może tylko autor albo admin.');
-    this.media.remove(item.id);
-    return this.list(res);
+    const own = this.owner(item).key === actor.key;
+    if (!own && !this.auth.isAdmin(req)) UserError.fail('Usunąć może tylko autor albo admin.');
+    this.media.remove(item.id, actor.name);
+    this.log(actor, 'media_del', item, own ? {} : { admin: true });
+    return this.list(req, res);
+  }
+
+  async restore(req, res) {
+    const body = await this.readJson(req);
+    if (!this.canRestore(req)) UserError.fail('Z kosza przywraca tylko admin.');
+    const actor = this.actor(body.name);
+    const item = this.media.restore(String(body.id ?? ''));
+    this.log(actor, 'media_restore', item, this.auth.isAdmin(req) ? { admin: true } : {});
+    return this.list(req, res);
   }
 
   async zip(req, res, url) {

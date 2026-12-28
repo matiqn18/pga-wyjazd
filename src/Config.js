@@ -41,6 +41,9 @@ class Config {
   };
 
   static fromEnv(env, rootDir) {
+    if (!(env.PASSWORD || '').trim() && env.OPEN !== '1') {
+      throw new Error('brak PASSWORD. Ustaw hasło ekipy w .env (albo OPEN=1, jeśli strona naprawdę ma być otwarta dla każdego).');
+    }
     const dataDir = env.DATA_DIR || path.join(rootDir, 'data');
     return new Config({
       port: Number(env.PORT) || 3050,

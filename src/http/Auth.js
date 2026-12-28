@@ -61,7 +61,10 @@ class Auth {
     const out = {};
     for (const part of (req.headers.cookie || '').split(';')) {
       const eq = part.indexOf('=');
-      if (eq > 0) out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+      if (eq <= 0) continue;
+      try {
+        out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+      } catch { /* zepsute ciasteczko = brak ciasteczka */ }
     }
     return out;
   }

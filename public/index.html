@@ -7,7 +7,7 @@
 <title>Centrum wyjazdu</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:wght@700;900&family=Sofia+Sans+Semi+Condensed:wght@400;600;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:,">
 </head>
@@ -30,7 +30,7 @@
 <main>
   <details id="tabs-admin" class="history tabs-admin" hidden>
     <summary>Widoczne zakładki <small>admin</small></summary>
-    <p class="where-hint">Odznaczone zakładki znikają u wszystkich. Ty jako admin dalej je widzisz, z przerywaną ramką.</p>
+    <p class="where-hint">Odznaczone zakładki znikają u wszystkich. Ty jako admin dalej je widzisz, przekreślone.</p>
     <div id="tabs-admin-list" class="tabs-admin-list"></div>
   </details>
 
@@ -71,6 +71,7 @@
     <details class="history">
       <summary>Historia <small id="events-count"></small></summary>
       <ol id="events" class="events"></ol>
+      <button type="button" id="events-older" class="btn-line events-older" hidden></button>
     </details>
   </section>
 
@@ -155,6 +156,10 @@
     <details class="history">
       <summary>Lista plików <small id="media-count"></small></summary>
       <div id="media-list" class="media-list"></div>
+    </details>
+    <details id="media-trash-box" class="history" hidden>
+      <summary>Kosz <small id="media-trash-count"></small></summary>
+      <div id="media-trash" class="media-list"></div>
     </details>
   </section>
 
@@ -282,9 +287,27 @@
   </form>
 </dialog>
 
+<dialog id="rename">
+  <form id="rename-form" autocomplete="off">
+    <h2>Zmień imię</h2>
+    <label for="rename-name">Nowe imię</label>
+    <input id="rename-name" name="newName" maxlength="24" required>
+    <fieldset class="choices">
+      <legend><span>Co ze starym imieniem „<span id="rename-old"></span>”?</span></legend>
+      <label><input type="radio" name="old" value="keep" checked><span>Zostaje przy tej osobie <small>Jej telefon sam przejdzie na nowe imię.</small></span></label>
+      <label><input type="radio" name="old" value="release"><span>Zwolnij, używa go też ktoś inny <small>Telefony z tym imieniem zapytają, kto przy nich jest.</small></span></label>
+    </fieldset>
+    <div class="dialog-actions">
+      <button type="button" class="btn-line" data-close>Anuluj</button>
+      <button type="submit" class="btn">Zapisz</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="who">
   <form id="who-form" method="dialog">
     <h2>Jako kto się przedstawiasz?</h2>
+    <p id="who-hint" class="where-hint" hidden></p>
     <div id="who-list" class="who-list"></div>
     <label for="who-name">Nowa osoba</label>
     <input id="who-name" maxlength="24" placeholder="imię albo ksywka" autocomplete="given-name">

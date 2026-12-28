@@ -10,6 +10,7 @@ const { clean, newId } = require('../util/text');
 const MAX_CHUNK = 32 * 1024 * 1024;
 const FREE_RESERVE = 1024 ** 3; // tyle miejsca na dysku zostaje zawsze wolne
 const STALE_UPLOAD_MS = 24 * 3600e3;
+const TRASH_MS = 30 * 24 * 3600e3; // tyle usunięty plik czeka w koszu
 
 /** CRC32 z zlib (Node 22+), a w starszym Node – tablicowo. */
 const crc32 = zlib.crc32 || (() => {
@@ -38,17 +39,24 @@ function safeFileName(raw) {
  * Przerwany kawałek nie psuje niczego: klient pyta o offset i wysyła dalej.
  *
  * Wpis w spisie: { id, name, size, crc, sha, by, byKey, at }
+ * Usunięty plik trafia do `trash` (wpis + deletedAt, deletedBy) i znika z dysku po TRASH_MS.
  */
 class MediaStore {
+  static TRASH_MS = TRASH_MS;
+
   constructor(dir, store) {
     this.dir = dir;
     this.store = store;
     this.uploads = new Map(); // id → wysyłanie w toku (tylko w pamięci)
+    this.finished = new Map(); // id → { result, at }: wynik dla klienta, do którego nie dotarła odpowiedź
   }
 
   load() {
     fs.mkdirSync(this.dir, { recursive: true });
-    this.items = (this.store.read() || { items: [] }).items;
+    const { items = [], trash = [] } = this.store.read() || {};
+    this.items = items;
+    this.trash = trash;
+    this.purgeTrash();
     // Niedokończone wysyłki sprzed restartu i tak by się nie dokończyły.
     for (const f of fs.readdirSync(this.dir)) if (f.endsWith('.part')) fs.unlinkSync(path.join(this.dir, f));
     return this;
@@ -59,7 +67,7 @@ class MediaStore {
   }
 
   save() {
-    this.store.write({ items: this.items });
+    this.store.write({ items: this.items, trash: this.trash });
   }
 
   get totalSize() {
@@ -91,6 +99,8 @@ class MediaStore {
 
   /** Dopisuje kawałek z `stream` od `offset`. Zwraca { offset } albo gotowy wpis po ostatnim kawałku. */
   async append(id, offset, stream) {
+    const finished = this.finished.get(id);
+    if (finished) return finished.result;
     const upload = this.uploads.get(id);
     if (!upload) throw Object.assign(new UserError('Wysyłanie wygasło, zacznij od nowa.'), { status: 404 });
     if (upload.busy || offset !== upload.received) {
@@ -112,7 +122,11 @@ class MediaStore {
       upload.busy = false;
     }
     if (upload.received < upload.size) return { offset: upload.received };
-    return this.finish(upload);
+    // Powtórzony ostatni kawałek dostaje ten sam wynik, także gdy skrót jeszcze się liczy.
+    const result = this.finish(upload);
+    this.finished.set(id, { result, at: Date.now() });
+    result.catch(() => this.finished.delete(id));
+    return result;
   }
 
   /** Ostatni kawałek doszedł: CRC (do ZIP-a), skrót (wykrywa duplikaty), wpis do spisu. */
@@ -138,12 +152,32 @@ class MediaStore {
     return { done: true, item };
   }
 
-  remove(id) {
+  /** Przenosi plik do kosza; `by` = imię usuwającej osoby. */
+  remove(id, by) {
     const item = this.find(id) || UserError.fail('Nie ma takiego pliku.');
     this.items = this.items.filter(x => x !== item);
+    this.trash.push({ ...item, deletedAt: Date.now(), deletedBy: by });
     this.save();
-    fs.rmSync(this.fileOf(item.id), { force: true });
     return item;
+  }
+
+  restore(id) {
+    const found = this.trash.find(x => x.id === id) || UserError.fail('Tego pliku nie ma już w koszu.');
+    if (this.items.some(x => x.sha === found.sha)) UserError.fail('Ten plik jest już na liście (ktoś wrzucił go jeszcze raz).');
+    const { deletedAt, deletedBy, ...item } = found;
+    this.trash = this.trash.filter(x => x !== found);
+    this.items = [...this.items, item].sort((a, b) => a.at - b.at);
+    this.save();
+    return item;
+  }
+
+  /** Kasuje na stałe pliki, które leżą w koszu dłużej niż TRASH_MS. */
+  purgeTrash() {
+    const expired = this.trash.filter(x => Date.now() - x.deletedAt >= TRASH_MS);
+    if (!expired.length) return;
+    this.trash = this.trash.filter(x => !expired.includes(x));
+    this.save();
+    for (const x of expired) fs.rmSync(this.fileOf(x.id), { force: true });
   }
 
   partOf(upload) {
@@ -163,6 +197,7 @@ class MediaStore {
 
   sweepStale() {
     const now = Date.now();
+    for (const [id, f] of this.finished) if (now - f.at > STALE_UPLOAD_MS) this.finished.delete(id);
     for (const upload of this.uploads.values()) {
       if (!upload.busy && now - upload.touched > STALE_UPLOAD_MS) {
         this.uploads.delete(upload.id);

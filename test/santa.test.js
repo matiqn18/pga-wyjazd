@@ -16,7 +16,7 @@ const TEAM = { admin: false };
 const CONTACT = { phone: '600123456', locker: 'KRA01M' };
 
 function setup(env = { ADMIN_PASSWORD: 'admin' }) {
-  const config = Config.fromEnv(env, path.join(__dirname, '..'));
+  const config = Config.fromEnv({ OPEN: '1', ...env }, path.join(__dirname, '..'));
   const trip = new Trip(Trip.emptyData(), config);
   return { config, trip, actions: new Actions(trip) };
 }
@@ -149,7 +149,7 @@ test('HTTP: kwoty widzi tylko admin, nie ma ich w stanie, historii ani eksporcie
   const keys = await crew(actions, ['a', 'b', 'c'], {}, () => ({ amount: '73,31' }));
   config.port = 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pga-'));
-  const server = new HttpServer({ config, trip, actions, store: { file: dir, write() {} }, media: {} }).listen();
+  const server = new HttpServer({ config, trip, actions, store: { file: dir, write() {} }, media: { purgeTrash() {} } }).listen();
   t.after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { recursive: true }); });
   if (!server.listening) await new Promise(r => server.once('listening', r));
   const base = `http://localhost:${server.address().port}/api/`;

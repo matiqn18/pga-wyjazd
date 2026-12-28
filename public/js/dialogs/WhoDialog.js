@@ -16,7 +16,13 @@ export class WhoDialog extends Dialog {
     this.element.addEventListener('cancel', event => { if (!app.identity.known) event.preventDefault(); });
   }
 
-  open() {
+  /** `hint` = dlaczego pytamy jeszcze raz (np. imię zwolnione przez admina). */
+  open(hint = '') {
+    const hintLine = $('#who-hint');
+    if (hintLine) {
+      hintLine.textContent = hint;
+      hintLine.hidden = !hint;
+    }
     const people = this.app.state ? this.app.state.people : [];
     this.list.innerHTML = people.map(p => `<button type="button" data-who="${esc(p.name)}">${avatar(p.name)}${esc(p.name)}</button>`).join('');
     this.input.value = this.app.identity.name;
@@ -30,8 +36,9 @@ export class WhoDialog extends Dialog {
   async choose(name) {
     if (!name.trim()) return this.input.focus();
     this.app.identity.set(name);
+    this.app.identity.confirm(this.app.state || {});
     this.close();
-    await this.app.send('join');
+    await this.app.send('join', { confirmed: true });
     this.app.render();
   }
 }

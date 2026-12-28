@@ -1,5 +1,6 @@
 import { $, esc } from '../core/dom.js';
 import { osoby, pomysly, shortTime, slotLabel } from '../core/format.js';
+import { EventLog } from '../model/EventLog.js';
 import { LEVELS_DESC, LEVEL_NAMES, avatar, fanGroups, pips, shape } from '../ui/components.js';
 import { describeEvent } from '../ui/eventText.js';
 import { View } from './View.js';
@@ -13,6 +14,9 @@ export class PeopleView extends View {
     this.cards = $('#people');
     this.eventsCount = $('#events-count');
     this.events = $('#events');
+    this.olderButton = $('#events-older');
+    this.log = new EventLog();
+    this.olderButton.addEventListener('click', () => this.loadOlder());
 
     // Tylko admin widzi te przyciski (serwer i tak sprawdza uprawnienia).
     this.on('click', '[data-p-rename]', el => this.rename(el.dataset.pRename));
@@ -93,19 +97,33 @@ export class PeopleView extends View {
   }
 
   renderHistory() {
-    const events = this.model.events;
-    this.eventsCount.textContent = events.length ? `(${events.length})` : '';
-    this.events.innerHTML = [...events].reverse().map(e =>
+    const total = this.app.state.eventsTotal;
+    this.log.update(this.model.events, total);
+    this.eventsCount.textContent = total ? `(${total})` : '';
+    this.olderButton.hidden = !this.log.from;
+    this.olderButton.textContent = `Pokaż starsze (${this.log.from})`;
+    this.events.innerHTML = [...this.log.items].reverse().map(e =>
       `<li><time datetime="${new Date(e.t).toISOString()}">${esc(shortTime(e.t))}</time><span><strong>${esc(e.who)}</strong> ${describeEvent(e)}</span></li>`
     ).join('') || '<li class="muted">Jeszcze nic się nie wydarzyło.</li>';
+  }
+
+  async loadOlder() {
+    this.olderButton.disabled = true;
+    try {
+      this.log.prepend(await this.app.api.events(this.log.from));
+      this.renderHistory();
+    } catch (e) {
+      if (e.status === 401) this.app.dialogs.login.open();
+      else this.app.toast.show(e.message);
+    } finally {
+      this.olderButton.disabled = false;
+    }
   }
 
   // ---------- akcje admina ----------
 
   rename(key) {
-    const old = this.model.nameOf(key);
-    const name = prompt(`Nowe imię dla „${old}”:`, old);
-    if (name && name.trim() && name.trim() !== old) this.app.send('personRename', { key, newName: name });
+    this.app.dialogs.rename.openFor(key, this.model.nameOf(key));
   }
 
   remove(key) {

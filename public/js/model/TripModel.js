@@ -13,11 +13,17 @@ export class TripModel {
   get people() { return this.state.people; }
   get ideas() { return this.state.ideas; }
   get expenses() { return this.state.expenses; }
-  get events() { return this.state.events; }
+  get events() { return this.state.events; } // tylko najnowsze; starsze dobiera EventLog
   get isAdmin() { return Boolean(this.state.admin); }
 
   nameOf(key) {
     return (this.people.find(p => p.key === key) || {}).name || key;
+  }
+
+  /** Obecny klucz osoby, której klucz zapisano w chwili `at` (zmiany i zwolnienia imion przez admina). */
+  keyAt(key, at) {
+    const released = (this.state.released || []).find(r => r.from === key && at < r.at);
+    return released ? released.to : this.state.aliases[key] || key;
   }
 
   ideaById(id) {
@@ -127,7 +133,7 @@ export class TripModel {
     return balance;
   }
 
-  /** Najmniej przelewów: największy dłużnik oddaje największemu wierzycielowi. */
+  /** Mało przelewów (zawsze mniej niż osób, choć nie zawsze najmniej): największy dłużnik oddaje największemu wierzycielowi. */
   transfers(balance = this.balances()) {
     const debtors = Object.entries(balance).filter(([, v]) => v < 0).map(([k, v]) => [k, -v]).sort((a, b) => b[1] - a[1]);
     const creditors = Object.entries(balance).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);

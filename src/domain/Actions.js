@@ -56,7 +56,7 @@ class Actions {
 
       tabsHide: (me, b, ctx) => this.settings.hideTabs(me, ctx, b.hidden),
 
-      personRename: (me, b, ctx) => this.people.rename(me, ctx, b.key, b.newName),
+      personRename: (me, b, ctx) => this.people.rename(me, ctx, b.key, b.newName, b.release === true),
       personDelete: (me, b, ctx) => this.people.remove(me, ctx, b.key),
     };
 
@@ -86,6 +86,11 @@ class Actions {
     });
   }
 
+  /** Kasuje wygasłe lokalizacje ekipy i gości; zwraca true, jeśli jest co zapisać. */
+  dropExpiredLocations() {
+    return [this.locations, this.guestLocations].map(l => l.dropExpired()).some(Boolean);
+  }
+
   /** Osoba z imienia poza akcjami stanu (np. przy zdjęciach); `changed` = nowa osoba w ekipie. */
   actor(name) {
     let actor;
@@ -93,10 +98,15 @@ class Actions {
     return { actor, changed };
   }
 
+  /** Wpis w historii dla zmian poza stanem wyjazdu (zdjęcia). */
+  log(actor, type, extra) {
+    return this.trip.transaction(() => this.trip.history.record(actor.name, type, extra));
+  }
+
   /** Wykonuje akcję; zwraca true, jeśli stan się zmienił. `ctx.admin` = tryb admina. */
   run(name, body, ctx) {
     return this.trip.transaction(() => {
-      const actor = this.people.resolve(body.name);
+      const actor = this.people.resolve(body.name, { confirmed: body.confirmed === true });
       this.handlers[name](actor, body, ctx);
     });
   }

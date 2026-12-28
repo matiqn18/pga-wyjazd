@@ -13,6 +13,8 @@ export class MediaView extends View {
   constructor(app) {
     super(app, 'zdjecia');
     this.items = null;
+    this.trash = null;       // tylko dla admina (bez ADMIN_PASSWORD dla każdego)
+    this.loadedAsAdmin = false;
     this.input = $('#media-input');
     this.summary = $('#media-summary');
     this.zipLink = $('#media-zip');
@@ -20,6 +22,7 @@ export class MediaView extends View {
     this.people = $('#media-people');
     this.list = $('#media-list');
     this.count = $('#media-count');
+    this.trashBox = $('#media-trash-box');
     this.wakeLock = null;
     this.wakeLockPending = false;
     this.uploader = new Uploader(app.api, {
@@ -30,6 +33,7 @@ export class MediaView extends View {
     this.on('click', '#media-pick', () => { if (this.app.requireName()) this.input.click(); });
     this.on('click', '#media-clear', () => { this.uploader.clearFinished(); this.renderProgress(); });
     this.on('click', '[data-media-del]', el => this.remove(el.dataset.mediaDel));
+    this.on('click', '[data-media-restore]', el => this.restore(el.dataset.mediaRestore));
     this.input.addEventListener('change', () => this.pick());
     window.addEventListener('beforeunload', e => { if (this.uploader.busy) e.preventDefault(); });
   }
@@ -40,15 +44,22 @@ export class MediaView extends View {
   }
 
   async load() {
+    this.loadedAsAdmin = Boolean(this.app.state?.admin);
     try {
-      this.items = (await this.app.api.media()).items;
-      this.render();
+      this.accept(await this.app.api.media());
     } catch (e) {
       if (e.status === 401) this.app.dialogs.login.open();
     }
   }
 
+  accept({ items, trash = null }) {
+    this.items = items;
+    this.trash = trash;
+    this.render();
+  }
+
   render() {
+    if (this.loadedAsAdmin !== this.model.isAdmin) this.load(); // kosz pojawia się i znika razem z trybem admina
     if (!this.items) {
       this.summary.textContent = 'Wczytuję…';
       return;
@@ -63,7 +74,19 @@ export class MediaView extends View {
     this.people.innerHTML = byPerson.map(p => this.personRow(p)).join('') || '<p class="muted">Pusto.</p>';
     this.count.textContent = this.items.length ? `(${this.items.length})` : '';
     this.list.innerHTML = [...this.items].reverse().map(x => this.fileRow(x)).join('') || '<p class="muted">Lista jest pusta.</p>';
+    this.renderTrash();
     this.renderProgress();
+  }
+
+  renderTrash() {
+    const trash = this.trash || [];
+    this.trashBox.hidden = !trash.length;
+    $('#media-trash-count').textContent = `(${trash.length})`;
+    $('#media-trash').innerHTML = [...trash].reverse().map(x => {
+      const days = Math.max(1, Math.ceil((x.expiresAt - Date.now()) / 864e5));
+      return `<div class="media-file"><span>${esc(x.name)}<small>${esc(x.by)} · ${bytes(x.size)} · usuwa: ${esc(x.deletedBy)} · zostało dni: ${days}</small></span>
+        <button type="button" class="mini" data-media-restore="${esc(x.id)}">Przywróć</button></div>`;
+    }).join('');
   }
 
   groupByPerson() {
@@ -144,12 +167,21 @@ export class MediaView extends View {
 
   async remove(id) {
     const x = this.items.find(i => i.id === id);
-    if (!x || !confirm(`Usunąć „${x.name}” (${bytes(x.size)})?`)) return;
+    if (!x || !confirm(`Usunąć „${x.name}” (${bytes(x.size)})? Przez 30 dni da się go przywrócić z kosza.`)) return;
     try {
-      this.items = (await this.app.api.mediaDelete({ name: this.app.identity.name, id })).items;
-      this.render();
+      this.accept(await this.app.api.mediaDelete({ name: this.app.identity.name, id }));
     } catch (e) {
       this.app.toast.show(e.message || 'Nie udało się usunąć.');
+    }
+  }
+
+  async restore(id) {
+    if (!this.app.requireName()) return;
+    try {
+      this.accept(await this.app.api.mediaRestore({ name: this.app.identity.name, id }));
+      this.app.toast.show('Plik wrócił na listę.');
+    } catch (e) {
+      this.app.toast.show(e.message || 'Nie udało się przywrócić.');
     }
   }
 }

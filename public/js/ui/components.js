@@ -17,16 +17,16 @@ const SHAPES = {
   atrakcje: '<polygon points="12,2 15,9 22,9.5 16.5,14.5 18.5,22 12,17.8 5.5,22 7.5,14.5 2,9.5 9,9"/>',
   pga: '<circle cx="12" cy="12" r="9"/>',
   jedzenie: '<path d="M3 16a9 9 0 0 1 18 0z"/>',
-  inne: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
+  inne: '<rect x="4" y="4" width="16" height="16"/>',
 };
 export const shape = cat => `<svg viewBox="0 0 24 24" aria-hidden="true">${SHAPES[cat] || SHAPES.inne}</svg>`;
 
 /** Kropki poziomu oceny: ●●● / ●● / ●. */
 export const pips = n => `<span class="pips" aria-hidden="true">${'<i></i>'.repeat(n)}</span>`;
 
-const AVATAR_COLORS = ['#ff9a4d', '#2cc5b3', '#ff7aa2', '#b3a3ff', '#6cbcff', '#ffd24d'];
+const AVATAR_COLORS = ['#fbd3b4', '#d5e1e4', '#f7c6d6', '#dccff5', '#b9d9f3', '#f8e7a0'];
 
-/** Kółko z inicjałami; kolor stały dla danego imienia. `level` 1 („mogę”) jest przygaszone. */
+/** Tabliczka z inicjałami; kolor stały dla danego imienia. `level` 1 („mogę”) jest przygaszone. */
 export function avatar(name, { big = false, level = 0 } = {}) {
   let hash = 0;
   for (const ch of keyOf(name)) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
@@ -76,16 +76,6 @@ export function ideaTile(model, idea, { slot = null, selected = false } = {}) {
   </div>`;
 }
 
-/** Tło pola zależne od pory dnia. */
-function tintOf(partName) {
-  const p = partName.toLowerCase();
-  if (p.includes('ran') || p.includes('śniad')) return 't-rano';
-  if (p.includes('połud') || p.includes('dzień')) return 't-dzien';
-  if (p.includes('wiecz')) return 't-wieczor';
-  if (p.includes('noc')) return 't-noc';
-  return '';
-}
-
 /**
  * Plansza dni × pory dnia. `cell(part, day)` zwraca `{ html, cls }` dla pola.
  * `droppable` dodaje data-drop (przeciąganie na wspólnym planie).
@@ -99,7 +89,7 @@ export function board(model, cell, { droppable = false } = {}) {
     out.push(`<h3 class="day-h" style="grid-column:${di + 2};grid-row:1">${esc(day.name)}</h3>`);
     for (const part of day.parts) {
       const { html, cls = '' } = cell(part, day);
-      out.push(`<div class="slot ${tintOf(part.name)} ${cls}" ${droppable ? `data-drop="${esc(part.id)}"` : ''}
+      out.push(`<div class="slot ${cls}" ${droppable ? `data-drop="${esc(part.id)}"` : ''}
         style="grid-column:${di + 2};grid-row:${rows.indexOf(part.name) + 2}">
         <div class="slot-label">${esc(part.name)}</div>${html}</div>`);
     }

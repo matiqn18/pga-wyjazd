@@ -33,15 +33,21 @@ const JS_IMPORT = /(\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.{1,2}\/[\w./-]+\.js)\2/
 /**
  * Pliki z katalogu public/. Odwołania do .js i .css dostają w adresie skrót treści
  * („app.js?v=3f9a…”), liczony razem z zależnościami. Po każdej zmianie przeglądarka
- * pobiera nowe pliki zamiast mieszać stare z nowymi.
+ * pobiera nowe pliki zamiast mieszać stare z nowymi. Adres z aktualnym skrótem zostaje w pamięci
+ * przeglądarki na stałe; reszta (HTML) jest za każdym razem sprawdzana po ETag (304 = bez zmian).
  */
 class StaticFiles {
   constructor(rootDir) {
     this.root = rootDir;
   }
 
-  serve(req, res, pathname, send) {
-    let rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  serve(req, res, { pathname, searchParams }, send) {
+    let rel;
+    try {
+      rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+    } catch {
+      return send(res, 404, 'Nie ma.');
+    }
     if (!path.extname(rel)) rel += '.html'; // /gdzie → gdzie.html
     const file = path.join(this.root, rel);
     if (!this.contains(file)) return send(res, 404, 'Nie ma.');
@@ -52,14 +58,23 @@ class StaticFiles {
     } catch {
       return send(res, 404, 'Nie ma.');
     }
-    res.writeHead(200, {
+    const version = StaticFiles.hash(body);
+    // Skrót z innej wersji (stara karta w trakcie aktualizacji) nie może utrwalić nowej treści pod starym adresem.
+    const permanent = searchParams.get('v') === version;
+    const known = String(req.headers['if-none-match'] || '').split(',').some(tag => tag.trim().replace(/^W\//, '') === `"${version}"`);
+    res.writeHead(known ? 304 : 200, {
       'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': permanent ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ETag: `"${version}"`,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Content-Security-Policy': CSP,
     });
-    res.end(req.method === 'HEAD' ? undefined : body);
+    res.end(known || req.method === 'HEAD' ? undefined : body);
+  }
+
+  static hash(body) {
+    return crypto.createHash('sha1').update(body).digest('hex').slice(0, 10);
   }
 
   contains(file) {
@@ -92,8 +107,7 @@ class StaticFiles {
     const target = path.resolve(path.dirname(fromFile), spec);
     if (!this.contains(target)) return spec;
     try {
-      const hash = crypto.createHash('sha1').update(this.read(target, memo)).digest('hex').slice(0, 10);
-      return `${spec}?v=${hash}`;
+      return `${spec}?v=${StaticFiles.hash(this.read(target, memo))}`;
     } catch {
       return spec;
     }

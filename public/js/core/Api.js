@@ -36,6 +36,9 @@ export class Api {
     return this.request('GET', 'state' + (v ? '?v=' + v : ''));
   }
 
+  /** Porcja historii starsza niż zdarzenie numer `before`: { from, events }. */
+  events(before) { return this.request('GET', 'events?before=' + before); }
+
   /** Akcja zmieniająca stan; zwraca nowy pełny stan. */
   action(name, body) {
     return this.request('POST', name, body);
@@ -44,6 +47,7 @@ export class Api {
   /** Zdjęcia i filmy: spis, początek wysyłania, usuwanie (kawałki wysyła Uploader). */
   media() { return this.request('GET', 'media'); }
   mediaStart(body) { return this.request('POST', 'media/start', body); }
+  mediaRestore(body) { return this.request('POST', 'media/restore', body); }
   mediaDelete(body) { return this.request('POST', 'media/delete', body); }
 
   /** Mikołajki: własne dane i zaszyfrowany los (wymaga tokenu z klucza). */

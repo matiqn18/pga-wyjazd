@@ -8,12 +8,17 @@ const { clean, keyOf } = require('../util/text');
  * `actor` w innych serwisach to `{ key, name }` zwrócone przez `resolve`.
  */
 class People extends Service {
-  /** Osoba wykonująca akcję; pierwsza akcja z nowym imieniem dopisuje osobę do ekipy. */
-  resolve(rawName) {
+  /**
+   * Osoba wykonująca akcję; pierwsza akcja z nowym imieniem dopisuje osobę do ekipy.
+   * Imię zwolnione przez admina wymaga świadomego wyboru (`confirmed`), bo stary telefon
+   * poprzedniej osoby dalej się nim przedstawia.
+   */
+  resolve(rawName, { confirmed = false } = {}) {
     const name = clean(rawName, 24);
     if (!name) UserError.fail('Najpierw podaj imię.');
     const key = this.canonicalKey(keyOf(name));
     if (!this.data.people[key]) {
+      if (!confirmed && this.data.released.some(r => r.from === key)) UserError.fail(`Imię „${name}” zostało zwolnione. Wybierz jeszcze raz, kim jesteś.`);
       this.data.people[key] = { name, joinedAt: Date.now() };
       this.trip.history.record(name, 'join');
     }
@@ -24,6 +29,12 @@ class People extends Service {
   canonicalKey(key) {
     const target = this.data.aliases[key];
     return target && this.data.people[target] ? target : key;
+  }
+
+  /** Obecny klucz osoby, której klucz zapisano w chwili `at` (np. autora zdjęcia). */
+  keyAt(key, at) {
+    const released = this.data.released.find(r => r.from === key && at < r.at);
+    return released ? released.to : this.canonicalKey(key);
   }
 
   /** Klucz istniejącej osoby z danych od klienta; `role` trafia do komunikatu błędu. */
@@ -37,7 +48,10 @@ class People extends Service {
     return this.data.people[key].name;
   }
 
-  rename(actor, ctx, key, rawName) {
+  /**
+   * `release` = stare imię jest wolne dla kogoś innego; bez tego prowadzi dalej do tej samej osoby.
+   */
+  rename(actor, ctx, key, rawName, release = false) {
     this.requireAdmin(ctx);
     key = this.require(key, 'zmiana imienia');
     const name = clean(rawName, 24);
@@ -48,10 +62,14 @@ class People extends Service {
     if (newKey !== key) {
       if (this.data.people[newKey]) UserError.fail(`Osoba „${this.nameOf(newKey)}” już jest.`);
       this.rekey(key, newKey);
+      if (release) {
+        delete this.data.aliases[key];
+        this.data.released.push({ from: key, to: newKey, at: Date.now() });
+      }
     }
     this.data.people[newKey].name = name;
     for (const idea of this.data.ideas) if (idea.byKey === newKey) idea.by = name;
-    this.record(actor, 'person_rename', { from: old, to: name, admin: true });
+    this.record(actor, 'person_rename', { from: old, to: name, ...(release && newKey !== key ? { release: true } : {}), admin: true });
   }
 
   remove(actor, ctx, key) {
@@ -112,6 +130,8 @@ class People extends Service {
       x.split = x.split.map(k => (k === from ? to : k));
     }
     for (const [alias, target] of Object.entries(d.aliases)) if (target === from) d.aliases[alias] = to;
+    for (const r of d.released) if (r.to === from) r.to = to;
+    d.released = d.released.filter(r => r.from !== r.to); // powrót do dawnego imienia
     delete d.aliases[to];
     d.aliases[from] = to;
   }
