@@ -446,6 +446,43 @@ dialog form { display: flex; flex-direction: column; gap: 8px; }
 .santa-box .mini { border-color: var(--ink); background: var(--paper); padding: 5px 12px; }
 .santa-ok { border-color: var(--ink); box-shadow: 4px 4px 0 var(--ink); }
 .santa-admin { border-style: dashed; }
+.santa-excl ul { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.santa-excl li { display: flex; align-items: center; gap: 6px; }
+.santa-excl .av { flex: none; }
+.santa-excl li span:not(.av) { flex: 1; overflow-wrap: anywhere; }
+.santa-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.santa-pair select { flex: 1 1 140px; width: auto; margin: 0; }
+.santa-pair > span { flex: none; }
+.santa-pair label { margin: 0; }
+.santa-pair input { flex: 1 1 100px; width: auto; min-width: 0; margin: 0; padding: 9px 11px; border: 2px solid var(--ink); border-radius: 10px; }
+.santa-excl li small { display: block; color: var(--ink-soft); }
+.santa-lowest { padding: 1px 10px; border-radius: 999px; background: var(--c-inne); }
+.santa-box .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.santa-check { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; }
+.santa-check input { width: auto; margin: 0; accent-color: var(--ink); }
+.santa-spin { background: color-mix(in srgb, var(--c-inne) 35%, white); }
+
+/* ruletka: pełny ekran, sukno stołu */
+.roulette {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 16px;
+  border: 0; border-radius: 0; box-shadow: none; overflow: auto; color: var(--paper);
+  background: radial-gradient(circle at 50% 40%, #17805e, #0a3b2d 75%);
+}
+.roulette-sky { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.roulette-in { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.roulette-lead { margin: 0; font-size: 1.2rem; font-weight: 600; }
+.roulette-wheel { flex: none; width: min(92vw, 62vh, 620px); aspect-ratio: 1; filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.4)); }
+.roulette-name {
+  margin: 0; min-height: 1.2em; max-width: 100%; overflow-wrap: anywhere;
+  font-size: clamp(1.8rem, 7vw, 3.2rem); font-weight: 800; line-height: 1.1;
+}
+.roulette.is-done .roulette-name { color: var(--c-inne); animation: roulette-pop 0.6s cubic-bezier(0.2, 1.8, 0.4, 1); }
+.roulette-actions { position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.roulette-actions > * { min-height: 44px; }
+.roulette-actions .btn { background: var(--c-inne); color: var(--ink); }
+.roulette :focus-visible { outline-color: var(--paper); }
+@keyframes roulette-pop { from { transform: scale(0.4); } to { transform: scale(1); } }
+
 .santa-key { margin: -4px 0 16px; }
 .santa-key summary { font-size: 1.05rem; }
 .santa-key .where-hint { margin: 6px 0 10px; max-width: 60ch; }
@@ -534,4 +571,5 @@ dialog form { display: flex; flex-direction: column; gap: 8px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ghost { transform: none; }
+  .roulette.is-done .roulette-name { animation: none; }
 }

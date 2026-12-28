@@ -70,6 +70,12 @@ class People extends Service {
     delete d.plans[key];
     delete d.locations[key];
     delete d.santa.people[key];
+    if (d.santa.last) {
+      delete d.santa.last.people[key];
+      delete d.santa.last.boxes[key];
+      if (d.santa.last.pairs) delete d.santa.last.pairs[key];
+    }
+    if (d.santa.exclusions) d.santa.exclusions = d.santa.exclusions.filter(pair => !pair.includes(key));
     for (const [id, votes] of Object.entries(d.interest)) {
       delete votes[key];
       if (!Object.keys(votes).length) delete d.interest[id];
@@ -87,6 +93,17 @@ class People extends Service {
     move(d.locations);
     move(d.santa.people);
     move(d.santa.boxes);
+    if (d.santa.last) {
+      move(d.santa.last.people);
+      move(d.santa.last.boxes);
+    }
+    for (const pairs of [d.santa.pairs, d.santa.last?.pairs]) {
+      if (!pairs) continue;
+      move(pairs);
+      for (const [giver, receiver] of Object.entries(pairs)) if (receiver === from) pairs[giver] = to;
+    }
+    for (const p of Object.values(d.santa.people)) if (p.avoid === from) p.avoid = to;
+    for (const pair of d.santa.exclusions || []) pair.forEach((k, i) => { if (k === from) pair[i] = to; });
     for (const votes of Object.values(d.interest)) move(votes);
     for (const idea of d.ideas) if (idea.byKey === from) idea.byKey = to;
     for (const x of d.expenses) {

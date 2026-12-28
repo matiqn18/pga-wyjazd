@@ -48,6 +48,8 @@ export class Api {
 
   /** Mikołajki: własne dane i zaszyfrowany los (wymaga tokenu z klucza). */
   santaMine(name, token) { return this.request('POST', 'santa/mine', { name, token }); }
+  /** Mikołajki: kto ile może wydać (tylko admin). */
+  santaAmounts() { return this.request('GET', 'santa/amounts'); }
   /** Paczkomaty: `{ q }` albo `{ lat, lng }`. */
   lockers(params) { return this.request('GET', 'paczkomaty?' + new URLSearchParams(params)); }
 

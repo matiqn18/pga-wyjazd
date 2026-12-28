@@ -48,11 +48,19 @@ Jeden plik `/data/pga.json` na wolumenie `pga-data` (lokalnie `data/pga.json`, p
 Przy starcie serwer robi kopię do `data/backup/` (5 ostatnich).
 Pobranie: link na dole strony albo `/api/export` (po zalogowaniu).
 
-Mikołajki: dane do paczek są w `pga.json` (bez nich w eksporcie JSON), ale par „kto kogo” nie ma nigdzie.
+Mikołajki: dane do paczek są w `pga.json` (bez nich w eksporcie JSON).
 Przy zapisie przeglądarka tworzy klucz (ECDH P-256) i zostawia go u siebie; serwer losuje jeden cykl i dane wylosowanej osoby
 szyfruje kluczem publicznym losującego. Otworzyć los można tylko kluczem z przeglądarki albo z linku zapasowego,
-więc wyniku nie zobaczy ani admin, ani ktoś z dostępem do pliku. Zgubiony klucz = cofnij losowanie, usuń osobę, zapis od nowa, losuj jeszcze raz.
-Losuje admin (bez `ADMIN_PASSWORD` każdy). Działa tylko przez HTTPS (albo na localhost).
+a strona nie pokazuje wyniku nikomu innemu, także adminowi. Same pary „kto kogo” są jednak zapisane w `pga.json` (`santa.pairs`),
+żeby następna edycja sama pilnowała powtórek: kto otworzy ten plik na serwerze, zobaczy wyniki. Zgubiony klucz = cofnij losowanie, usuń osobę, zapis od nowa, losuj jeszcze raz.
+Przy zapisie każdy podaje, ile najwyżej może wydać. Kwoty z imionami widzi tylko admin (wymaga `ADMIN_PASSWORD`), a ekipa widzi ustalony przez niego limit;
+strona podpowiada najniższą kwotę. Bez limitu nie da się losować.
+Losuje admin (bez `ADMIN_PASSWORD` każdy). Admin może przed losowaniem oznaczyć pary, które nie losują siebie nawzajem (np. mieszkają razem).
+Kolejny rok: „Zacznij nową edycję” (**nie** „Cofnij losowanie”, bo ono kasuje losy). Zapisy i dane do paczek się czyszczą, pary mieszkających razem zostają.
+Kto kogo miał poprzednio, serwer wie z zapisanych par. Wyjątek to losowanie z 2026, zrobione bez zapisu par: przy zapisie do następnej edycji
+przeglądarka otwiera stary los swoim kluczem i podaje, kogo ta osoba miała, a bez klucza wybiera się ją z listy.
+Wynik każdy odkrywa ruletką: jest ustalony wcześniej na serwerze, koło tylko go pokazuje.
+Działa tylko przez HTTPS (albo na localhost).
 
 Zdjęcia i filmy: pliki w `data/media/`, spis w `data/media.json`. Nie trafiają do eksportu JSON ani do `backup/`.
 Wysyłanie idzie kawałkami po 8 MB (działa też za Cloudflare, przerwane połączenie wznawia się samo), duplikaty są pomijane.
@@ -63,6 +71,7 @@ ZIP składa się w locie, bez kompresji i bez zapisu na dysk; powyżej 4 GB jako
 Bez zależności i bez kroku budowania: serwer to czysty Node (CommonJS), strona to moduły ES.
 
 ```
+test/                        testy: node --test
 server.js                    start: Config → JsonFileStore → Trip → Actions → HttpServer
 src/
   Config.js                  ustawienia z env, Schedule (dni i pory)
@@ -93,7 +102,7 @@ public/
   js/GuestApp.js             podstrona gości: WherePanel + logowanie i wybór imienia
   js/core/                   Api, Identity, Prefs, Toast, format, dom, Uploader (wysyłanie plików), SantaKey (klucz Mikołajek)
   js/model/TripModel.js      pytania o stan: oceny, plan, bilans, przelewy
-  js/ui/                     wspólne kawałki HTML, opisy historii
+  js/ui/                     wspólne kawałki HTML, opisy historii, Roulette (ruletka Mikołajek)
   js/views/                  zakładki (klasa View) + DragController, WherePanel
   js/dialogs/                okna (klasa Dialog)
 ```

@@ -1,7 +1,7 @@
 'use strict';
 
 /** Aktualna wersja modelu danych. Przy zmianie modelu: podbić i dopisać krok niżej. */
-const SCHEMA = 3;
+const SCHEMA = 4;
 
 /** Kolejne kroki migracji; każdy dostaje dane w wersji `from` i zostawia je w wersji `from + 1`. */
 const STEPS = {
@@ -34,6 +34,15 @@ const STEPS = {
     for (const idea of data.ideas || []) {
       idea.cat = map[idea.cat] || (categories.includes(idea.cat) ? idea.cat : 'inne');
     }
+  },
+
+  // 3 → 4: limit na prezent ustala admin (wcześniej: stałe 15 zł, więc taki zostaje przy zrobionym losowaniu).
+  3(data) {
+    const s = data.santa;
+    s.limit = s.drawnAt ? 1500 : null;
+    s.last = null;
+    s.pairs = null; // dotychczasowe losy są tylko w zaszyfrowanych pudełkach
+    s.exclusions = s.exclusions || [];
   },
 };
 

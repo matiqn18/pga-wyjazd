@@ -57,6 +57,7 @@ function readJson(req) {
  *   POST /api/<akcja>             – zmiany przez Actions
  *   /api/media…                   – zdjęcia i filmy (MediaRoutes)
  *   POST /api/santa/mine          – Mikołajki: własne dane i zaszyfrowany los (z tokenem)
+ *   GET  /api/santa/amounts       – Mikołajki: kto ile może wydać (tylko admin)
  *   GET  /api/paczkomaty?q=…      – wyszukiwanie paczkomatów InPost
  *   /api/guest/…                  – podstrona /gdzie (hasło gości): login, logout, state, locate, locateClear
  */
@@ -81,6 +82,7 @@ class HttpServer {
       'GET /api/state': (req, res, url) => this.state(req, res, url),
       'GET /api/export': (req, res) => this.export(req, res),
       'POST /api/santa/mine': (req, res) => this.santaMine(req, res),
+      'GET /api/santa/amounts': (req, res) => send(res, 200, { rows: this.actions.santa.amounts({ admin: this.auth.isAdmin(req) }) }),
       'GET /api/paczkomaty': (req, res, url) => this.findLockers(res, url),
     };
     this.guestPublicRoutes = {

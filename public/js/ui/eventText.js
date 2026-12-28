@@ -35,6 +35,10 @@ const DESCRIBE = {
   santa_remove: e => `usuwa z Mikołajek: ${esc(e.to)}`,
   santa_draw: e => `losuje Mikołajki (${esc(osoby(e.n))})`,
   santa_undraw: () => 'cofa losowanie Mikołajek',
+  santa_limit: e => `ustala limit na prezent w Mikołajkach: ${esc(zl(e.amount))}`,
+  santa_new: () => 'zaczyna nową edycję Mikołajek',
+  santa_exclude: e => `w Mikołajkach ${esc(e.from)} i ${esc(e.to)} nie losują siebie nawzajem`,
+  santa_include: e => `w Mikołajkach ${esc(e.from)} i ${esc(e.to)} znów mogą się wylosować`,
   tabs: e => [
     e.hide.length && `ukrywa zakładki: ${e.hide.map(quoted).join(', ')}`,
     e.show.length && `pokazuje zakładki: ${e.show.map(quoted).join(', ')}`,

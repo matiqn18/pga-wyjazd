@@ -191,6 +191,17 @@
         <button type="button" id="santa-locker-near" class="linklike">Pokaż paczkomaty w pobliżu</button>
         <div id="santa-locker-results" class="santa-lockers"></div>
       </fieldset>
+      <label for="santa-amount">Ile najwyżej możesz wydać na prezent? (zł)</label>
+      <input id="santa-amount" name="amount" inputmode="decimal" autocomplete="off" maxlength="12" placeholder="np. 50" required>
+      <p class="where-hint">Kwotę z twoim imieniem widzi tylko admin. Na jej podstawie ustala wspólny limit, najczęściej najniższą z podanych kwot. Ekipa zobaczy sam limit.</p>
+      <div id="santa-last" hidden>
+        <p id="santa-last-auto" class="where-hint">Twój poprzedni los jest odczytany z klucza na tym urządzeniu, więc tej samej osoby nie wylosujesz.</p>
+        <div id="santa-last-pick">
+          <label for="santa-avoid">Komu robisz prezent w poprzednich Mikołajkach?</label>
+          <select id="santa-avoid"></select>
+          <p class="where-hint">Na tym urządzeniu nie ma klucza do tamtego losu. Otwórz swój link z kluczem albo wybierz osobę z listy. Admin nie zobaczy odpowiedzi na stronie.</p>
+        </div>
+      </div>
       <label for="santa-wish">Wskazówka dla Mikołaja, jeśli chcesz</label>
       <textarea id="santa-wish" name="wish" maxlength="300" rows="3" placeholder="np. lubię herbatę, nie piję kawy"></textarea>
       <button type="submit" id="santa-submit" class="btn">Zapisz się</button>

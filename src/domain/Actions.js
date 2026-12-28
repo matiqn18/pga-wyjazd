@@ -46,9 +46,13 @@ class Actions {
 
       santaJoin: (me, b) => this.santa.join(me, b),
       santaLeave: (me, b) => this.santa.leave(me, b),
-      santaDraw: (me, b, ctx) => this.santa.draw(me, ctx),
+      santaDraw: (me, b, ctx) => this.santa.draw(me, ctx, b),
       santaUndraw: (me, b, ctx) => this.santa.undraw(me, ctx),
+      santaLimit: (me, b, ctx) => this.santa.setLimit(me, ctx, b.limit),
+      santaNewEdition: (me, b, ctx) => this.santa.newEdition(me, ctx),
       santaRemove: (me, b, ctx) => this.santa.remove(me, ctx, b.key),
+      santaExclude: (me, b, ctx) => this.santa.exclude(me, ctx, b.a, b.b),
+      santaInclude: (me, b, ctx) => this.santa.include(me, ctx, b.a, b.b),
 
       tabsHide: (me, b, ctx) => this.settings.hideTabs(me, ctx, b.hidden),
 

@@ -22,7 +22,7 @@ const fresh = (locations, now) => Object.fromEntries(Object.entries(locations).f
  *   events     [ { t, who, type, … } ]
  *   guests          { [klucz]: { name, joinedAt } }        goście z /gdzie, osobno od ekipy
  *   guestLocations  { [klucz]: { lat, lng, acc, note, t } }
- *   santa      { people, boxes, drawnAt }                         Mikołajki – szczegóły w Santa.js
+ *   santa      { people, boxes, pairs, drawnAt, limit, exclusions, last }  Mikołajki – szczegóły w Santa.js
  *   hiddenTabs [nazwa zakładki]                                  ukryte przez admina (Config.TABS)
  *   v          numer wersji, rośnie przy każdej zmianie
  */
@@ -34,7 +34,7 @@ class Trip {
       schema: SCHEMA, v: 1, people: {}, ideas: [], interest: {}, board: { slots: {} },
       plans: {}, locations: {}, expenses: [], aliases: {}, events: [],
       guests: {}, guestLocations: {},
-      santa: { people: {}, boxes: {}, drawnAt: null },
+      santa: { people: {}, boxes: {}, pairs: null, drawnAt: null, limit: null, exclusions: [], last: null },
       hiddenTabs: [],
     };
   }
@@ -94,10 +94,13 @@ class Trip {
       expenses: d.expenses,
       aliases: d.aliases,
       events: d.events,
-      // Mikołajki: tylko kto jest na liście; dane do paczki i losy są poza widokiem publicznym.
+      // Mikołajki: tylko kto jest na liście; dane do paczki, kwoty i losy są poza widokiem publicznym.
       santa: {
         drawnAt: d.santa.drawnAt,
         people: Object.entries(d.santa.people).map(([key, p]) => ({ key, at: p.at })).sort((a, b) => a.at - b.at),
+        limit: d.santa.limit,
+        exclusions: d.santa.exclusions || [],
+        last: d.santa.last ? { drawnAt: d.santa.last.drawnAt, people: Object.keys(d.santa.last.people), known: Boolean(d.santa.last.pairs) } : null,
       },
     };
   }

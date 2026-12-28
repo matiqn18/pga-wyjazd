@@ -1,12 +1,14 @@
 import { $, esc, keyOf } from '../core/dom.js';
-import { distanceText, metres, osoby, shortTime } from '../core/format.js';
+import { distanceText, metres, osoby, shortTime, zl } from '../core/format.js';
 import { SantaKey } from '../core/SantaKey.js';
 import { avatar } from '../ui/components.js';
+import { Roulette } from '../ui/Roulette.js';
 import { View } from './View.js';
 
 const LINK = /#?mikolaj=(.+)\.([A-Za-z0-9_-]{128})$/;
 const CONTACT_FIELDS = ['phone', 'fullName', 'email', 'locker', 'lockerAddress', 'wish'];
-const BUDGET = 'Limit na prezent: 15 zł (bez kosztów wysyłki i bez dodatków zrobionych ręcznie).';
+/** Grosze → tekst do pola formularza: „45,50” albo „50”. */
+const amountText = grosze => (grosze ? (grosze / 100).toFixed(grosze % 100 ? 2 : 0).replace('.', ',') : '');
 
 /**
  * Zakładka „Mikołajki”: zapis z danymi do paczki (telefon, paczkomat), losowanie
@@ -35,6 +37,10 @@ export class SantaView extends View {
     this.filledFor = '';     // dla kogo formularz jest już wypełniony danymi z serwera
     this.revealed = null;    // odszyfrowany los (tylko w pamięci, do „Ukryj”)
     this.keyOpen = false;    // rozwinięty blok z linkiem do klucza
+    this.lastReceiver = '';  // kogo ta osoba miała w poprzedniej edycji (odczytane kluczem z tego urządzenia)
+    this.amounts = null;     // kwoty dla admina, dla wersji stanu `amountsFor`
+    this.amountsFor = '';
+    this.limitDraft = null;  // limit wpisywany przez admina (przerysowanie go nie kasuje)
 
     this.importFromLink();
     // Link wklejony w kartę, w której strona już jest otwarta: zmienia się tylko #.
@@ -48,7 +54,13 @@ export class SantaView extends View {
     this.on('click', '[data-santa-draw]', () => this.draw());
     this.on('click', '[data-santa-undraw]', () => this.undraw());
     this.on('click', '[data-santa-remove]', el => this.remove(el.dataset.santaRemove));
+    this.on('click', '[data-santa-exclude]', () => this.exclude($('#santa-ex-a').value, $('#santa-ex-b').value));
+    this.on('click', '[data-santa-include]', el => this.app.send('santaInclude', { a: el.dataset.santaInclude, b: el.dataset.other }));
     this.on('click', '[data-santa-reveal]', () => this.reveal());
+    this.on('click', '[data-santa-spin]', () => this.spin());
+    this.on('click', '[data-santa-limit]', () => this.setLimit());
+    this.on('click', '[data-santa-new]', () => this.newEdition());
+    this.on('input', '#santa-limit', el => { this.limitDraft = el.value; });
     this.on('click', '[data-santa-hide]', () => { this.revealed = null; this.render(); });
     this.on('click', '[data-copy]', el => this.copy(el.dataset.copy, el.dataset.copyLabel));
     this.lockerQuery.addEventListener('keydown', e => {
@@ -118,19 +130,23 @@ export class SantaView extends View {
     const joined = s.people.some(p => p.key === m.me);
     const code = this.storedCode();
     this.syncMine(joined, drawn, code);
+    this.syncAmounts();
     const keyWrong = this.mine?.joined && this.mine.keyOk === false;
     const hasKey = Boolean(code) && !keyWrong;
 
     this.summary.textContent = (drawn
       ? `Losowanie: ${shortTime(s.drawnAt)}, ${osoby(s.people.length)}. Każda osoba widzi tylko swój los.`
-      : 'Zapisz się z danymi do paczki. Po losowaniu każda osoba zobaczy, komu robi prezent i gdzie go wysłać. Wynik jest zaszyfrowany kluczem z twojej przeglądarki: nie widzi go nikt inny, także admin.')
-      + ` ${BUDGET}`;
+      : 'Zapisz się z danymi do paczki. Po losowaniu każda osoba zobaczy, komu robi prezent i gdzie go wysłać. Strona pokaże wynik tylko tobie, admin też go tu nie zobaczy. Serwer zapamięta, kto komu robi prezent, tylko po to, żeby w kolejnej edycji nikt nie miał tej samej osoby.')
+      + (s.limit
+        ? ` Limit na prezent: ${zl(s.limit)} (bez kosztów wysyłki i bez dodatków zrobionych ręcznie).`
+        : ' Limit na prezent ustali admin, gdy wszyscy podadzą swoje kwoty.');
 
     this.form.hidden = drawn || (joined && !hasKey);
     this.restore.hidden = !joined || hasKey;
     $('#santa-form-title').textContent = joined ? 'Twoje dane do paczki' : 'Zapisz się';
     $('#santa-submit').textContent = joined ? 'Zapisz zmiany' : 'Zapisz się do losowania';
     this.fillForm();
+    this.renderLast();
 
     this.setHtml(this.status, [
       this.myStatus(joined, drawn, hasKey),
@@ -156,12 +172,19 @@ export class SantaView extends View {
     }
     if (!hasKey) return '';
     if (!drawn) {
-      return `<div class="santa-box santa-ok"><span><strong>Jesteś na liście.</strong> Do losowania możesz zmieniać swoje dane.</span>
+      const todo = this.mine?.keyOk && !this.mine.amount ? ' <strong>Dopisz jeszcze, ile możesz wydać na prezent.</strong>' : '';
+      return `<div class="santa-box santa-ok"><span><strong>Jesteś na liście.</strong> Do losowania możesz zmieniać swoje dane.${todo}</span>
         <button type="button" class="mini" data-santa-leave>Wypisz się</button></div>`;
     }
-    return this.revealed ? this.card(this.revealed) : `<div class="santa-box santa-ok">
-      <span><strong>Los czeka.</strong> Otwórz go, gdy nikt nie patrzy ci przez ramię.</span>
-      <button type="button" class="btn" data-santa-reveal>Pokaż, komu robisz prezent</button></div>`;
+    if (this.revealed) return this.card(this.revealed);
+    if (this.wasSpun) {
+      return `<div class="santa-box santa-ok"><span><strong>Twój los jest już znany.</strong> Otwórz go, gdy nikt nie patrzy ci przez ramię.</span>
+        <button type="button" class="btn" data-santa-reveal>Pokaż, komu robisz prezent</button>
+        <button type="button" class="btn-line" data-santa-spin>Zakręć jeszcze raz</button></div>`;
+    }
+    return `<div class="santa-box santa-ok santa-spin">
+      <span><strong>Los czeka na kole ruletki.</strong> Zakręć, gdy nikt nie patrzy ci przez ramię.</span>
+      <button type="button" class="btn" data-santa-spin>Zakręć ruletką</button></div>`;
   }
 
   card(r) {
@@ -198,11 +221,60 @@ export class SantaView extends View {
     const n = this.santa.people.length;
     if (drawn) {
       return `<div class="santa-box santa-admin"><span>Ktoś zgubił klucz? Cofnij losowanie, usuń tę osobę, niech zapisze się jeszcze raz, i losuj od nowa.</span>
-        <button type="button" class="mini" data-santa-undraw>Cofnij losowanie</button></div>`;
+        <button type="button" class="mini" data-santa-undraw>Cofnij losowanie</button></div>${this.exclusionsBox(true)}
+        <div class="santa-box santa-admin"><span><strong>Kolejny rok?</strong> Nowa edycja zaczyna zapisy od zera i pamięta stare losy, żeby nikt nie miał drugi raz tej samej osoby.</span>
+        <button type="button" class="mini" data-santa-new>Zacznij nową edycję</button></div>`;
     }
-    const ready = n >= 3;
-    return `<div class="santa-box santa-admin"><span>${ready ? `Gdy wszyscy się zapiszą: losowanie dla ${osoby(n)}.` : 'Do losowania potrzeba co najmniej 3 osób.'}</span>
-      <button type="button" class="btn" data-santa-draw ${ready ? '' : 'disabled'}>Losuj</button></div>`;
+    const ready = n >= 3 && this.santa.limit;
+    const text = n < 3 ? 'Do losowania potrzeba co najmniej 3 osób.'
+      : ready ? `Gdy wszyscy się zapiszą: losowanie dla ${osoby(n)}.` : 'Przed losowaniem ustal limit na prezent.';
+    const last = this.santa.last
+      ? '<label class="santa-check"><input type="checkbox" id="santa-avoid-last" checked> Nikt nie losuje tej samej osoby co w poprzedniej edycji</label>' : '';
+    return `${this.limitBox()}${this.exclusionsBox(false)}<div class="santa-box santa-admin"><span>${text}</span>
+      <button type="button" class="btn" data-santa-draw ${ready ? '' : 'disabled'}>Losuj</button>${last}</div>`;
+  }
+
+  /** Kwoty od wszystkich (tylko admin) i wspólny limit, podpowiadany z najniższej. */
+  limitBox() {
+    const { limit } = this.santa;
+    const rows = this.amounts || [];
+    const given = rows.filter(r => r.amount);
+    const lowest = given.length ? given[0].amount : null;
+    const list = rows.map(r => {
+      const name = this.model.nameOf(r.key);
+      return `<li>${avatar(name)}<span>${esc(name)}${r.lastUnknown ? ' <small>nie pamięta poprzedniego losu</small>' : ''}</span>
+        <strong class="${r.amount && r.amount === lowest ? 'santa-lowest' : ''}">${r.amount ? esc(zl(r.amount)) : 'brak kwoty'}</strong></li>`;
+    }).join('');
+    const value = this.limitDraft ?? amountText(limit || lowest);
+    const tooHigh = limit && lowest && lowest < limit
+      ? `<p class="error">Limit jest wyższy niż najniższa kwota (${esc(zl(lowest))}).</p>` : '';
+    return `<div class="santa-box santa-admin santa-excl">
+      <span><strong>Ile kto może wydać</strong> (te kwoty widzi tylko admin).
+      ${this.app.state.admin ? '' : 'Podgląd działa tylko w trybie admina, a ten wymaga ADMIN_PASSWORD na serwerze.'}</span>
+      ${list ? `<ul>${list}</ul>` : ''}${tooHigh}
+      <div class="santa-pair"><label for="santa-limit">Limit (zł)</label>
+        <input id="santa-limit" inputmode="decimal" maxlength="12" autocomplete="off" value="${esc(value)}">
+        <button type="button" class="btn-line" data-santa-limit>${limit ? 'Zmień limit' : 'Ustal limit'}</button></div></div>`;
+  }
+
+  /** „Kto z kim nie może”: pary, które nie losują siebie nawzajem (np. mieszkają razem). */
+  exclusionsBox(drawn) {
+    const m = this.model;
+    const pairs = this.santa.exclusions || [];
+    const rows = pairs.map(([a, b]) => `<li>${avatar(m.nameOf(a))}${avatar(m.nameOf(b))}
+      <span>${esc(m.nameOf(a))} i ${esc(m.nameOf(b))}</span>
+      ${drawn ? '' : `<button type="button" class="mini" data-santa-include="${esc(a)}" data-other="${esc(b)}">Usuń</button>`}</li>`).join('');
+    const options = selected => this.santa.people.map((p, i) => `<option value="${esc(p.key)}" ${i === selected ? 'selected' : ''}>${esc(m.nameOf(p.key))}</option>`).join('');
+    const form = drawn || this.santa.people.length < 2 ? '' : `<div class="santa-pair">
+      <select id="santa-ex-a" aria-label="Pierwsza osoba">${options(0)}</select>
+      <span>i</span>
+      <select id="santa-ex-b" aria-label="Druga osoba">${options(1)}</select>
+      <button type="button" class="btn-line" data-santa-exclude>Dodaj</button></div>`;
+    if (!rows && drawn) return '';
+    return `<div class="santa-box santa-admin santa-excl">
+      <span><strong>Kto z kim nie może się wylosować</strong> (np. osoby, które mieszkają razem). Działa w obie strony.
+      ${drawn ? 'Zmiany są możliwe po cofnięciu losowania.' : ''}</span>
+      ${rows ? `<ul>${rows}</ul>` : ''}${form}</div>`;
   }
 
   personRow(p, drawn) {
@@ -215,11 +287,13 @@ export class SantaView extends View {
 
   /** Pobiera własne dane i los, gdy zmieni się osoba, zapis, losowanie albo klucz. */
   async syncMine(joined, drawn, code) {
-    const signature = [this.model.me, joined, this.santa.drawnAt, code].join('|');
+    const inLast = this.inLast;
+    const signature = [this.model.me, joined, this.santa.drawnAt, code, inLast && this.santa.last.drawnAt].join('|');
     if (signature === this.mineFor) return;
     this.mineFor = signature;
     this.revealed = null;
-    if (!joined) {
+    this.lastReceiver = '';
+    if (!joined && !inLast) {
       this.mine = { joined: false };
       return;
     }
@@ -227,12 +301,73 @@ export class SantaView extends View {
     try {
       const key = await this.myKey();
       const mine = await this.app.api.santaMine(this.app.identity.name, key ? await key.token() : '');
+      const lastReceiver = mine.lastBox ? await this.openLast(key, mine.lastBox) : '';
       if (signature !== this.mineFor) return;
       this.mine = mine;
+      this.lastReceiver = lastReceiver;
       this.render();
     } catch (e) {
       if (signature === this.mineFor) this.mineFor = ''; // spróbujemy przy następnym rysowaniu
     }
+  }
+
+  /** Czy trzeba ustalić, kogo ta osoba miała poprzednio (serwer nie ma par z tamtego losowania). */
+  get inLast() {
+    return Boolean(this.santa.last && !this.santa.last.known && this.santa.last.people.includes(this.model.me));
+  }
+
+  /** Klucz osoby z odszyfrowanego losu (imię mogło się zmienić; starsze losy mają samo imię). */
+  receiverKey(payload) {
+    const key = payload.key || keyOf(payload.name);
+    return this.app.state.aliases[key] || key;
+  }
+
+  /** Kogo ta osoba miała w poprzedniej edycji; '' gdy nie da się ustalić. */
+  async openLast(key, box) {
+    try {
+      const receiver = this.receiverKey(await key.open(box));
+      return this.santa.last.people.includes(receiver) ? receiver : '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** Pobiera kwoty dla admina po każdej zmianie stanu. */
+  async syncAmounts() {
+    const { admin, v } = this.app.state;
+    if (!admin || this.santa.drawnAt) {
+      this.amounts = null;
+      this.amountsFor = '';
+      return;
+    }
+    if (this.amountsFor === v) return;
+    this.amountsFor = v;
+    try {
+      const { rows } = await this.app.api.santaAmounts();
+      if (this.amountsFor !== v) return;
+      this.amounts = rows;
+      this.render();
+    } catch {
+      if (this.amountsFor === v) this.amountsFor = ''; // spróbujemy przy następnym rysowaniu
+    }
+  }
+
+  /** Pytanie o poprzedni los – tylko gdy nie da się go odczytać kluczem. */
+  renderLast() {
+    const box = $('#santa-last');
+    box.hidden = !this.inLast || !this.mine;
+    if (box.hidden) return;
+    $('#santa-last-auto').hidden = !this.lastReceiver;
+    $('#santa-last-pick').hidden = Boolean(this.lastReceiver);
+    const m = this.model;
+    const select = $('#santa-avoid');
+    const html = '<option value="">Wybierz…</option>' + this.santa.last.people.filter(k => k !== m.me)
+      .map(k => `<option value="${esc(k)}">${esc(m.nameOf(k))}</option>`).join('') + '<option value="?">Nie pamiętam albo nie ma na liście</option>';
+    const signature = this.mineFor + html;
+    if (select.dataset.for === signature) return;
+    select.dataset.for = signature;
+    select.innerHTML = html;
+    select.value = this.mine.joined ? this.mine.avoid || '?' : '';
   }
 
   /** Wypełnia formularz zapisanymi danymi (raz na osobę, żeby nie nadpisywać tego, co ktoś wpisuje). */
@@ -243,10 +378,12 @@ export class SantaView extends View {
       this.formOwner = me;
       this.filledFor = '';
       this.setContact({});
+      this.form.elements.amount.value = '';
     }
     if (!contact || this.filledFor === me) return;
     this.filledFor = me;
     this.setContact(contact);
+    this.form.elements.amount.value = amountText(this.mine.amount);
   }
 
   setContact(contact) {
@@ -317,6 +454,9 @@ export class SantaView extends View {
     if (!this.app.requireName()) return;
     const f = this.form.elements;
     if (!f.locker.value) return this.app.toast.show('Wybierz paczkomat.');
+    if (this.inLast && !this.mine) return this.app.toast.show('Wczytuję twoje dane, spróbuj za chwilę.');
+    const avoid = this.inLast ? this.lastReceiver || $('#santa-avoid').value : '';
+    if (this.inLast && !avoid) return this.app.toast.show('Zaznacz, komu robisz prezent w poprzednich Mikołajkach.');
     const contact = Object.fromEntries(CONTACT_FIELDS.map(n => [n, f[n].value]));
     const joined = this.santa.people.some(p => p.key === this.model.me);
     let key;
@@ -325,7 +465,7 @@ export class SantaView extends View {
     } catch {
       return this.app.toast.show('Nie udało się utworzyć klucza w tej przeglądarce.');
     }
-    const saved = await this.app.send('santaJoin', { pub: key.publicKey, token: await key.token(), contact });
+    const saved = await this.app.send('santaJoin', { pub: key.publicKey, token: await key.token(), contact, amount: f.amount.value, avoid });
     if (!saved) return;
     this.storeCode(key.code);
     this.filledFor = this.model.me;
@@ -358,27 +498,100 @@ export class SantaView extends View {
     this.app.toast.show('Klucz zapisany na tym urządzeniu.');
   }
 
-  async reveal() {
+  /** Odszyfrowuje własny los; null, gdy się nie da (z komunikatem). */
+  async openMine() {
     if (!this.mine?.box) {
       this.mineFor = '';
       this.render();
-      return this.app.toast.show('Wczytuję los, spróbuj za chwilę.');
+      this.app.toast.show('Wczytuję los, spróbuj za chwilę.');
+      return null;
     }
     try {
-      this.revealed = await (await this.myKey()).open(this.mine.box);
-      this.render();
+      return await (await this.myKey()).open(this.mine.box);
     } catch {
       this.app.toast.show('Ten klucz nie otwiera losu. Poproś o cofnięcie losowania i zapisz się jeszcze raz.');
+      return null;
+    }
+  }
+
+  async reveal() {
+    const mine = await this.openMine();
+    if (!mine) return;
+    this.revealed = mine;
+    this.render();
+  }
+
+  /** Czy ta osoba kręciła już ruletką po tym losowaniu (na tym urządzeniu). */
+  get wasSpun() {
+    return this.app.prefs.get('mikolaj-ruletka-' + this.model.me) === String(this.santa.drawnAt);
+  }
+
+  /** Ruletka z imionami pozostałych osób; kulka staje na wyniku odszyfrowanym w przeglądarce. */
+  async spin() {
+    if (this.spinning) return;
+    this.spinning = true;
+    try {
+      const mine = await this.openMine();
+      if (!mine) return;
+      const m = this.model;
+      const { drawnAt } = this.santa;
+      const receiver = this.receiverKey(mine);
+      const listed = this.santa.people.some(p => p.key === receiver);
+      const winner = listed ? m.nameOf(receiver) : mine.name;
+      const names = this.santa.people.filter(p => p.key !== m.me).map(p => m.nameOf(p.key));
+      if (!names.includes(winner)) names.push(winner);
+      const finished = await new Roulette({
+        names,
+        winner,
+        sound: this.app.prefs.get('mikolaj-dzwiek') === 'tak',
+        onSound: on => this.app.prefs.set('mikolaj-dzwiek', on ? 'tak' : 'nie'),
+      }).play();
+      // W trakcie kręcenia ktoś mógł cofnąć losowanie albo zmienić osobę.
+      if (!finished || this.santa.drawnAt !== drawnAt || this.model.me !== m.me) return;
+      this.app.prefs.set('mikolaj-ruletka-' + m.me, String(drawnAt));
+      this.revealed = mine;
+      this.render();
+    } finally {
+      this.spinning = false;
     }
   }
 
   draw() {
     const n = this.santa.people.length;
-    if (confirm(`Losować teraz dla ${osoby(n)}? Potem nie da się już zmieniać danych ani listy, chyba że cofniesz losowanie.`)) this.app.send('santaDraw');
+    const ignoreLast = $('#santa-avoid-last')?.checked === false;
+    const missing = (this.amounts || []).filter(r => !r.amount).length;
+    const lowest = this.amounts?.find(r => r.amount)?.amount;
+    const warnings = [
+      missing && `Bez podanej kwoty: ${osoby(missing)}.`,
+      lowest && lowest < this.santa.limit && 'Limit jest wyższy niż najniższa podana kwota.',
+      ignoreLast && 'Ktoś może dostać tę samą osobę co poprzednio.',
+    ].filter(Boolean).map(w => w + ' ').join('');
+    if (confirm(`${warnings}Losować teraz dla ${osoby(n)}? Potem nie da się już zmieniać danych ani listy, chyba że cofniesz losowanie.`)) {
+      this.app.send('santaDraw', { ignoreLast });
+    }
   }
 
   undraw() {
-    if (confirm('Cofnąć losowanie? Wszystkie losy przepadną, a po ponownym losowaniu każdy dostanie nowy.')) this.app.send('santaUndraw');
+    if (confirm('Cofnąć losowanie? Wszystkie losy przepadną, a po ponownym losowaniu każdy dostanie nowy. Na kolejny rok użyj „Zacznij nową edycję”.')) this.app.send('santaUndraw');
+  }
+
+  async setLimit() {
+    if (await this.app.send('santaLimit', { limit: $('#santa-limit').value })) {
+      this.limitDraft = null;
+      this.render();
+    }
+  }
+
+  newEdition() {
+    if (confirm('Zacząć nową edycję? Lista, kwoty i dane do paczek zostaną wyczyszczone, a obecnych losów nie da się już otworzyć na stronie. Zrób to dopiero, gdy wszystkie prezenty dotrą.')) {
+      this.limitDraft = null;
+      this.app.send('santaNewEdition');
+    }
+  }
+
+  exclude(a, b) {
+    if (a === b) return this.app.toast.show('Wybierz dwie różne osoby.');
+    this.app.send('santaExclude', { a, b });
   }
 
   remove(key) {
